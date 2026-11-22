@@ -20,6 +20,8 @@ using namespace toaster;
 
 #include <ktx.h>
 
+#include <print>
+
 #pragma comment(lib, "winmm.lib")
 
 TST_OS_WINMAIN()
@@ -82,7 +84,7 @@ TST_OS_WINMAIN()
 		// Create the GPU contexts
 		gpu::GPUContextDesc gpu_ctx_desc{};
 		#ifndef NDEBUG
-		gpu_ctx_desc.enableDebugInfo = true;
+		gpu_ctx_desc.enableDebugInfo = false;
 		#else
 		gpu_ctx_desc.enableDebugInfo = false;
 		#endif
@@ -149,6 +151,11 @@ TST_OS_WINMAIN()
 			gpu::UploadContext *                    upload_ctx{p_app.uploadCtx};
 			const gpu::ResourceDescriptorHeapHandle resource_heap{p_app.resourceHeap};
 			const gpu::SamplerDescriptorHeapHandle  sampler_heap{p_app.samplerHeap};
+
+			{
+				uint32 gpu_subgroup_size{gpu::adapter_get_subgroup_size(gpu_ctx)};
+				std::println("GPU subgroup size: {}", gpu_subgroup_size);
+			}
 
 			layer->testTexture.texture            = gpu::texture_register_null(gpu_ctx);
 			layer->testTexture.stateTracker       = gpu::state_tracker_register(upload_ctx, 1u);
@@ -305,10 +312,10 @@ TST_OS_WINMAIN()
 
 				raw_data.indices = {0, 1, 2, 2, 3, 0, 4, 5, 6, 6, 7, 4, 8, 9, 10, 10, 11, 8, 12, 13, 14, 14, 15, 12, 16, 17, 18, 18, 19, 16, 20, 21, 22, 22, 23, 20};
 
-				Vector<rnd::StaticMeshVertex> final_vertices;
-				Vector<rnd::Meshlet>          meshlets;
-				Vector<uint32>                meshlet_vertices;
-				Vector<uint8>                 meshlet_triangles;
+				Vector<rnd::MeshVertex> final_vertices;
+				Vector<rnd::Meshlet>    meshlets;
+				Vector<uint32>          meshlet_vertices;
+				Vector<uint8>           meshlet_triangles;
 				ast::generate_geometry_data(raw_data, final_vertices, meshlets, meshlet_vertices, meshlet_triangles);
 
 				rnd::MaterialHandle material{rnd::material_create(layer->materialMngr)};
@@ -345,7 +352,9 @@ TST_OS_WINMAIN()
 			gpu::sampler_descriptor_heap_free_sampler_slot(gpu_ctx, sampler_heap, layer->samplerHeapId);
 
 			gpu::texture_destroy(gpu_ctx, layer->testTexture.texture);
-			gpu::resource_descriptor_heap_free_texture_slot(gpu_ctx, resource_heap, layer->testTexture.shaderReadHeapSlot);
+
+			gpu::defer_texture_heap_slot_freeing_n(p_app.frameCtx, resource_heap, layer->testTexture.shaderReadHeapSlot);
+			// gpu::resource_descriptor_heap_free_texture_slot(gpu_ctx, resource_heap, layer->testTexture.shaderReadHeapSlot);
 
 			// rnd::mesh_mngr_destroy(layer->meshMngr);
 			// rnd::material_mngr_destroy(layer->materialMngr);

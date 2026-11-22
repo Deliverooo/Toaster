@@ -28,6 +28,8 @@ namespace toaster::gpu
 	// Prefer over the standard on from <api.hpp> because this has automatic timeline semaphore tracking
 	auto TST_GPU_API submit_and_present(FrameContext *p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_command_list) -> bool;
 
+	auto TST_GPU_API submit(FrameContext *p_ctx, InitialiserList<const CommandListHandle> p_cmd_lists) -> void;
+
 	auto TST_GPU_API get_graphics_timeline_semaphore_current_value(FrameContext *p_ctx) -> uint64;
 
 	auto TST_GPU_API defer_buffer_deletion_n(FrameContext *p_ctx, InitialiserList<const BufferHandle> p_buffers) -> void;

@@ -17,6 +17,8 @@ namespace toaster
 	class FixedPool
 	{
 	public:
+		static_assert((PageSize & (PageSize - 1u)) == 0u && "PageSize must be a power of 2");
+
 		static constexpr uint64 c_numElements{static_cast<uint64>(PageSize) * static_cast<uint64>(MaxPages)};
 
 		using DestructorFn = void(*)(TData *, void *);
@@ -87,7 +89,7 @@ namespace toaster
 
 		// Constructs p_out_handles.size() TDatas and uses the same arguments as each TData's constructor arguments, writing the handles to p_out_handles
 		template<typename... TArgs>
-		auto emplace_n_same(std::span<HandleType> p_out_handles, TArgs &&... p_args) -> void
+		auto emplace_n_same(std::ranges::output_range<HandleType> auto &&p_out_handles, TArgs &&... p_args) -> void
 		{
 			const uint32 count{static_cast<uint32>(p_out_handles.size())};
 			TST_ASSERT_MSG(count > 0u, "Cannot emplace 0 elements!");
@@ -112,7 +114,8 @@ namespace toaster
 				}
 			}
 
-			for (uint32 i{0u}; i < count; ++i)
+			uint32 i{0u};
+			for (HandleType &handle: p_out_handles)
 			{
 				uint32 id{0u};
 				uint32 magic{1u};
@@ -137,7 +140,8 @@ namespace toaster
 
 				slot.metadata.metadata.store(c_aliveMask | magic, std::memory_order_release);
 
-				p_out_handles[i] = HandleType{id, magic};
+				handle = HandleType{id, magic};
+				++i;
 			}
 
 			mtx_unlock(&m_allocationMtx);
@@ -145,7 +149,7 @@ namespace toaster
 
 		// Constructs p_out_handles.size() TDatas and uses the arguments from p_args as TData's constructor arguments, writing the handles to p_out_handles
 		template<typename TArgs>
-		auto emplace_n(std::span<HandleType> p_out_handles, InitialiserList<const TArgs> p_args) -> void
+		auto emplace_n(std::ranges::output_range<HandleType> auto &&p_out_handles, InitialiserList<const TArgs> p_args) -> void
 		{
 			const uint32 count{static_cast<uint32>(p_out_handles.size())};
 			TST_ASSERT_MSG(count > 0u, "Cannot emplace 0 elements!");
@@ -170,7 +174,8 @@ namespace toaster
 				}
 			}
 
-			for (uint32 i{0u}; i < count; ++i)
+			uint32 i{0u};
+			for (HandleType &handle: p_out_handles)
 			{
 				uint32 id{0u};
 				uint32 magic{1u};
@@ -195,7 +200,8 @@ namespace toaster
 
 				slot.metadata.metadata.store(c_aliveMask | magic, std::memory_order_release);
 
-				p_out_handles[i] = HandleType{id, magic};
+				handle = HandleType{id, magic};
+				++i;
 			}
 
 			mtx_unlock(&m_allocationMtx);
@@ -203,7 +209,7 @@ namespace toaster
 
 		// Uses the provided function to construct n objects
 		template<typename TFunc> requires std::is_invocable_r_v<TData, TFunc, uint32> && std::is_move_constructible_v<TData> // the uint32 is the index in the loop.
-		auto emplace_n_fn(std::span<HandleType> p_out_handles, TFunc &&p_func) -> void
+		auto emplace_n_fn(std::ranges::output_range<HandleType> auto &&p_out_handles, TFunc &&p_func) -> void
 		{
 			const uint32 count{static_cast<uint32>(p_out_handles.size())};
 			TST_ASSERT_MSG(count > 0u, "Cannot emplace 0 elements!");
@@ -228,7 +234,8 @@ namespace toaster
 				}
 			}
 
-			for (uint32 i{0u}; i < count; ++i)
+			uint32 i{0u};
+			for (HandleType &handle: p_out_handles)
 			{
 				uint32 id{0u};
 				uint32 magic{1u};
@@ -253,7 +260,9 @@ namespace toaster
 
 				slot.metadata.metadata.store(c_aliveMask | magic, std::memory_order_release);
 
-				p_out_handles[i] = HandleType{id, magic};
+				handle = HandleType{id, magic};
+
+				++i;
 			}
 
 			mtx_unlock(&m_allocationMtx);
@@ -308,7 +317,7 @@ namespace toaster
 			if ((metadata_value & c_magicMask) != p_handle.getMagic() || !(metadata_value & c_aliveMask))
 				return nullptr;
 
-			return reinterpret_cast<TData *>(&slot.storage);
+			return std::launder(reinterpret_cast<TData *>(&slot.storage));
 		}
 
 		// You should be using try_get most of the time
@@ -339,8 +348,10 @@ namespace toaster
 				return;
 			}
 
-			const uint32 next_magic{((metadata_value & c_magicMask) + 1u) & c_magicMask}; // Increment the magic
-			slot.metadata.metadata.store(next_magic, std::memory_order_release);          // Ignore the alive mask because the slot is now dead
+			uint32 next_magic{((metadata_value & c_magicMask) + 1u) & c_magicMask}; // Increment the magic
+			if (next_magic == 0u)                                                   // Prevent wraparounds from returning invalid magic
+				next_magic = 1u;
+			slot.metadata.metadata.store(next_magic, std::memory_order_release); // Ignore the alive mask because the slot is now dead
 
 			auto data{reinterpret_cast<TData *>(&slot.storage)};
 			if (m_destructorFn)
@@ -353,7 +364,7 @@ namespace toaster
 		}
 
 		// Destroys a range of handles
-		auto destroy_n(InitialiserList<const HandleType> p_handles) -> void
+		auto destroy_n(std::ranges::input_range auto &&p_handles) -> void
 		{
 			mtx_lock(&m_allocationMtx);
 
@@ -440,12 +451,12 @@ namespace toaster
 			const uint32 id{p_handle.getId()};
 			const uint32 page_index{_get_page_index(id)};
 
-			PageSlot *page{m_pages[page_index].load(std::memory_order_relaxed)};
+			PageSlot *page{m_pages[page_index].load(std::memory_order_acquire)};
 			if (!page)
 				return false;
 
 			PageSlot &   slot{page[_get_slot_index(id)]};
-			const uint32 metadata_value{slot.metadata.metadata.load(std::memory_order_relaxed)};
+			const uint32 metadata_value{slot.metadata.metadata.load(std::memory_order_acquire)};
 			if ((metadata_value & c_magicMask) != p_handle.getMagic() || !(metadata_value & c_aliveMask))
 				return false;
 
@@ -454,73 +465,89 @@ namespace toaster
 
 		// Faster than manually iterating because there is a page caching setup
 		template<typename TFunc> requires std::is_invocable_r_v<void, TFunc, TData &, uint32>
-		auto for_each(InitialiserList<const HandleType> p_range, TFunc &&p_func) -> void
+		auto for_each(std::ranges::input_range auto &&p_range, TFunc &&p_func) -> void
 		{
 			uint32    last_page_index{UINT32_MAX};
 			PageSlot *last_page{nullptr};
 
-			for (uint32 i{0u}; i < p_range.size(); ++i)
+			uint32 i{0u};
+			for (const HandleType handle: p_range)
 			{
-				const HandleType handle{p_range[i]};
-				const uint32     id{handle.getId()};
-				const uint32     page_index{_get_page_index(id)};
+				const uint32 id{handle.getId()};
+				const uint32 page_index{_get_page_index(id)};
 
 				if (page_index != last_page_index)
 				{
-					last_page       = m_pages[page_index].load(std::memory_order_relaxed);
+					last_page       = m_pages[page_index].load(std::memory_order_acquire);
 					last_page_index = page_index;
 				}
 
 				if (!last_page)
 				{
 					TST_ASSERT(false);
+					++i;
 					continue;
 				}
 
 				PageSlot &   slot{last_page[_get_slot_index(id)]};
-				const uint32 metadata_value{slot.metadata.metadata.load(std::memory_order_relaxed)};
+				const uint32 metadata_value{slot.metadata.metadata.load(std::memory_order_acquire)};
 				if ((metadata_value & c_magicMask) != handle.getMagic() || !(metadata_value & c_aliveMask))
+				{
+					++i;
 					continue;
+				}
 
 				auto data{reinterpret_cast<TData *>(&slot.storage)};
 
 				p_func(*data, i);
+
+				++i;
 			}
 		}
 
 		template<typename TFunc> requires std::is_invocable_r_v<void, TFunc, const TData &, uint32>
-		auto for_each(InitialiserList<const HandleType> p_range, TFunc &&p_func) const -> void
+		auto for_each(std::ranges::input_range auto &&p_range, TFunc &&p_func) const -> void
 		{
 			uint32    last_page_index{UINT32_MAX};
 			PageSlot *last_page{nullptr};
 
-			for (uint32 i{0u}; i < p_range.size(); ++i)
+			uint32 i{0u};
+			for (const HandleType handle: p_range)
 			{
-				const HandleType handle{p_range[i]};
-				const uint32     id{handle.getId()};
-				const uint32     page_index{_get_page_index(id)};
+				const uint32 id{handle.getId()};
+				const uint32 page_index{_get_page_index(id)};
 
 				if (page_index != last_page_index)
 				{
-					last_page       = m_pages[page_index].load(std::memory_order_relaxed);
+					last_page       = m_pages[page_index].load(std::memory_order_acquire);
 					last_page_index = page_index;
 				}
 
-				if (!last_page) [[unlikely]] continue;
+				if (!last_page)
+				{
+					TST_ASSERT(false);
+					++i;
+					continue;
+				}
 
 				const PageSlot &slot{last_page[_get_slot_index(id)]};
-				const uint32    metadata_value{slot.metadata.metadata.load(std::memory_order_relaxed)};
+				const uint32    metadata_value{slot.metadata.metadata.load(std::memory_order_acquire)};
 				if ((metadata_value & c_magicMask) != handle.getMagic() || !(metadata_value & c_aliveMask))
+				{
+					++i;
 					continue;
+				}
 
 				const auto data{reinterpret_cast<const TData *>(&slot.storage)};
 
 				p_func(*data, i);
+
+				++i;
 			}
 		}
 
 		// This is here because it may be useful, but it is not cache efficient...
-		template<typename TFunc>
+		template<typename TFunc> requires std::is_invocable_r_v<void, TFunc, const TData &, uint32>
 		auto for_each_alive(TFunc &&p_func) -> void
 		{
 			mtx_lock(&m_allocationMtx);
@@ -529,10 +556,10 @@ namespace toaster
 			{
 				const uint32 page_index{_get_page_index(i)};
 
-				PageSlot *page{m_pages[page_index].load(std::memory_order_relaxed)};
+				PageSlot *page{m_pages[page_index].load(std::memory_order_acquire)};
 				PageSlot &slot{page[_get_slot_index(i)]};
 
-				const uint32 metadata_value{slot.metadata.metadata.load(std::memory_order_relaxed)};
+				const uint32 metadata_value{slot.metadata.metadata.load(std::memory_order_acquire)};
 				if (metadata_value & c_aliveMask)
 					p_func(*reinterpret_cast<TData *>(&slot.storage.bytes), i);
 			}

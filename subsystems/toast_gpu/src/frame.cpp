@@ -162,6 +162,14 @@ namespace toaster::gpu
 		return swapchain_submit_and_present(p_ctx->gpuCtx, p_swapchain, p_command_list, {p_ctx->graphicsTimelineSemaphore, counter_value});
 	}
 
+	auto submit(FrameContext *p_ctx, InitialiserList<const CommandListHandle> p_cmd_lists) -> void
+	{
+		const uint64 counter_value{++p_ctx->graphicsTimelineCounter};
+		p_ctx->graphicsTimelineValues[p_ctx->currentFrameIndex] = counter_value;
+
+		queue_submit(p_ctx->gpuCtx, EQueueType::eGraphics, p_cmd_lists, {}, {{p_ctx->graphicsTimelineSemaphore, counter_value}});
+	}
+
 	auto get_graphics_timeline_semaphore_current_value(FrameContext *p_ctx) -> uint64
 	{
 		return semaphore_get_value(p_ctx->gpuCtx, p_ctx->graphicsTimelineSemaphore);
@@ -189,10 +197,11 @@ namespace toaster::gpu
 		mtx_unlock(&p_ctx->deferredDeletionMutex);
 	}
 
-	auto defer_buffer_heap_slot_freeing(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_buffer_slots) -> void
+	auto defer_buffer_heap_slot_freeing_n(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_buffer_slots) -> void
 	{
 		#ifndef NDEBUG
-		for (const uint32 slot: p_buffer_slots) TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid buffer heap slot");
+		for (const uint32 slot: p_buffer_slots)
+			TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid buffer heap slot");
 		#endif
 
 		mtx_lock(&p_ctx->deferredDeletionMutex);
@@ -205,10 +214,11 @@ namespace toaster::gpu
 		mtx_unlock(&p_ctx->deferredDeletionMutex);
 	}
 
-	auto defer_texture_heap_slot_freeing(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_texture_slots) -> void
+	auto defer_texture_heap_slot_freeing_n(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_texture_slots) -> void
 	{
 		#ifndef NDEBUG
-		for (const uint32 slot: p_texture_slots) TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid texture heap slot");
+		for (const uint32 slot: p_texture_slots)
+			TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid texture heap slot");
 		#endif
 
 		mtx_lock(&p_ctx->deferredDeletionMutex);
@@ -221,10 +231,11 @@ namespace toaster::gpu
 		mtx_unlock(&p_ctx->deferredDeletionMutex);
 	}
 
-	auto defer_sampler_Heap_slot_freeing(FrameContext *p_ctx, SamplerDescriptorHeapHandle p_sampler_heap, InitialiserList<const uint32> p_sampler_slots) -> void
+	auto defer_sampler_Heap_slot_freeing_n(FrameContext *p_ctx, SamplerDescriptorHeapHandle p_sampler_heap, InitialiserList<const uint32> p_sampler_slots) -> void
 	{
 		#ifndef NDEBUG
-		for (const uint32 slot: p_sampler_slots) TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid sampler heap slot");
+		for (const uint32 slot: p_sampler_slots)
+			TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid sampler heap slot");
 		#endif
 
 		mtx_lock(&p_ctx->deferredDeletionMutex);

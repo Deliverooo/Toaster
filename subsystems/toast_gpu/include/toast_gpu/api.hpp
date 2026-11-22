@@ -699,9 +699,17 @@ namespace toaster::gpu
 	auto TST_GPU_API wait_idle(const GPUContext *p_ctx) -> void;
 	auto TST_GPU_API wait_queue_idle(const GPUContext *p_ctx, EQueueType p_queue_type) -> void;
 
+	auto TST_GPU_API adapter_get_subgroup_size(const GPUContext *p_ctx) -> uint32;
+
 	#pragma region utility
 
 	auto TST_GPU_API format_from_vk_format(uint32 p_vk_format) -> EFormat;
+
+	inline auto distribute_workgroup_count(const GPUContext *p_ctx, uint32 p_work_group_size) -> uint32
+	{
+		const uint32 subgroup_size{adapter_get_subgroup_size(p_ctx)};
+		return (p_work_group_size + subgroup_size - 1u) / subgroup_size;
+	}
 
 	#pragma endregion
 
@@ -967,8 +975,7 @@ namespace toaster::gpu
 
 	#pragma region swapchain
 
-	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent,
-													uint32      p_target_min_image_count = 3u) -> SwapchainHandle;
+	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent, uint32 p_target_min_image_count = 3u) -> SwapchainHandle;
 	auto TST_GPU_API swapchain_destroy(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void;
 
 	constexpr uint32 c_uncappedFramerate{UINT32_MAX};
@@ -977,7 +984,8 @@ namespace toaster::gpu
 	auto TST_GPU_API swapchain_set_frame_marker(GPUContext *p_ctx, SwapchainHandle p_swapchain, EFrameMarker p_marker) -> void;
 
 	// Returns true if successful, false otherwise. Use this to skip rendering if unsuccessful and retry
-	auto TST_GPU_API swapchain_resize(GPUContext *p_ctx, SwapchainHandle p_swapchain, math::UInt2 p_extent) -> bool; // Resize is identical to 'Recreate'...
+	auto TST_GPU_API swapchain_resize(GPUContext *p_ctx, SwapchainHandle p_swapchain, math::UInt2 p_extent) -> bool;
+	// Resize is identical to 'Recreate'...
 
 	[[nodiscard]] auto TST_GPU_API swapchain_acquire_next_image(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> TextureHandle;
 	// If the image was unable to be acquired. Returns a null handle

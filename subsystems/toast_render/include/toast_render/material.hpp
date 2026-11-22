@@ -54,7 +54,7 @@ namespace toaster::rnd
 		uint32                  shaderReadHeapSlot{UINT32_MAX};
 	};
 
-	struct TST_RENDER_API Material // Sorry, this is maximising space efficiency (SOA vs AOS)
+	struct TST_RENDER_API Material
 	{
 		PerMaterialTextureArray<gpu::TextureHandle>      textures;
 		PerMaterialTextureArray<gpu::StateTrackerHandle> stateTrackers;

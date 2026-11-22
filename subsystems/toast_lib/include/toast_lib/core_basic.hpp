@@ -2,6 +2,7 @@
 
 #include "array.hpp"
 #include "bit.h"
+#include "dependencies.hpp"
 #include "handle.hpp"
 #include "initialiser_list.hpp"
 #include "string.hpp"

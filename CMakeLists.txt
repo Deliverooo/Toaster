@@ -80,5 +80,3 @@ endif ()
 if (TOASTER_BUILD_TEST)
 	add_subdirectory(test)
 endif ()
-
-add_subdirectory(tstb)

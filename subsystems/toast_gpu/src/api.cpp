@@ -178,14 +178,15 @@ namespace toaster::gpu
 		FixedPool<Semaphore, 32u, 32u>            semaphores;        // 1024
 		FixedPool<Buffer, 32u, 32u>               buffers;           // 1024
 		FixedPool<Texture, 64u, 64u>              textures;          // 4096
-		FixedPool<Surface, 16u, 2u>               surfaces;          // 32
-		FixedPool<Swapchain, 1u, 2u>              swapchains;        // 2
+		FixedPool<Surface, 16u, 3u>               surfaces;          // 48
+		FixedPool<Swapchain, 16u, 3u>             swapchains;        // 48
 		FixedPool<Shader, 32u, 16u>               shaders;           // 512
 
 		Vector<TextureHandle> undefinedTextures; // All the textures that are in the undefined format and are awaiting a layout transition
 		mtx_t                 undefinedTexturesMutex;
 
 		uint32 maxConcurrentSwapchainWorkloads{3u};
+		uint32 subgroupSize{32u};
 
 		bool enableDebugInfo{true};
 		bool usingSwapchain{false}; // From the desc
@@ -1181,11 +1182,18 @@ namespace toaster::gpu
 			if (!ctx->hasDedicatedTransferQueue) // Graphics queues are guaranteed to support transfer as well
 				ctx->queueFamilyIndices[EQueueType::eTransfer] = ctx->queueFamilyIndices[EQueueType::eGraphics];
 
+			VkPhysicalDeviceSubgroupProperties subgroup_properties{};
+			subgroup_properties.sType = STYPE(PHYSICAL_DEVICE_SUBGROUP_PROPERTIES);
+			subgroup_properties.pNext = nullptr;
+
 			ctx->descriptorHeapProperties.sType = STYPE(PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT);
-			ctx->descriptorHeapProperties.pNext = nullptr;
+			ctx->descriptorHeapProperties.pNext = &subgroup_properties;
 			ctx->deviceProperties.sType         = STYPE(PHYSICAL_DEVICE_PROPERTIES_2);
 			ctx->deviceProperties.pNext         = &ctx->descriptorHeapProperties;
+
 			vkGetPhysicalDeviceProperties2(ctx->physicalDevice, &ctx->deviceProperties);
+
+			ctx->subgroupSize = subgroup_properties.subgroupSize;
 		}
 
 		#pragma endregion
@@ -1591,6 +1599,11 @@ namespace toaster::gpu
 		vkQueueWaitIdle(queue);
 	}
 
+	auto adapter_get_subgroup_size(const GPUContext *p_ctx) -> uint32
+	{
+		return p_ctx->subgroupSize;
+	}
+
 	auto format_from_vk_format(uint32 p_vk_format) -> EFormat
 	{
 		return get_tst_format(static_cast<VkFormat>(p_vk_format));
@@ -1625,7 +1638,8 @@ namespace toaster::gpu
 		p_ctx->commandLists.for_each(cmd_allocator.allocatedPrimaryLists, [](CommandList &p_list, uint32) -> void
 		{
 			p_list.flags &= ~EInternalCommandListFlagBits::eOpen;
-		}); p_ctx->commandLists.for_each(cmd_allocator.allocatedSecondaryLists, [](CommandList &p_list, uint32) -> void
+		});
+		p_ctx->commandLists.for_each(cmd_allocator.allocatedSecondaryLists, [](CommandList &p_list, uint32) -> void
 		{
 			p_list.flags &= ~EInternalCommandListFlagBits::eOpen;
 		});
@@ -1686,9 +1700,8 @@ namespace toaster::gpu
 			return CommandList{command_buffers[p_index], p_secondary ? EInternalCommandListFlagBits::eSecondary : EInternalCommandListFlagBits{0u}};
 		});
 		#ifndef NDEBUG
-		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists}; allocated_lists.insert(allocated_lists.end(),
-																																				 remaining_lists.begin(),
-																																				 remaining_lists.end());
+		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
+		allocated_lists.insert(allocated_lists.end(), remaining_lists.begin(), remaining_lists.end());
 		#endif
 	}
 
@@ -1703,7 +1716,8 @@ namespace toaster::gpu
 
 		#ifndef NDEBUG
 		// Remove the command list from the allocated lists
-		auto &allocated_lists{secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists}; std::erase(allocated_lists, p_cmd_list);
+		auto &allocated_lists{secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
+		std::erase(allocated_lists, p_cmd_list);
 		#endif
 
 		// Add the command list to the free lists
@@ -1724,7 +1738,8 @@ namespace toaster::gpu
 
 		#ifndef NDEBUG
 		// Remove the command lists from the allocated lists
-		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists}; for (const CommandListHandle cmd: p_cmd_lists)
+		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
+		for (const CommandListHandle cmd: p_cmd_lists)
 			std::erase(allocated_lists, cmd);
 		#endif
 
@@ -1738,7 +1753,8 @@ namespace toaster::gpu
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 
 		#ifndef NDEBUG
-		TST_ASSERT_MSG(!(cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list is already open"); cmd.flags |= EInternalCommandListFlagBits::eOpen;
+		TST_ASSERT_MSG(!(cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list is already open");
+		cmd.flags |= EInternalCommandListFlagBits::eOpen;
 		#endif
 
 		VkCommandBufferInheritanceDescriptorHeapInfoEXT descriptor_heap_inheritance_info{};
@@ -1802,7 +1818,8 @@ namespace toaster::gpu
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 
 		#ifndef NDEBUG
-		TST_ASSERT_MSG((cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list must be open to close it"); cmd.flags &= ~EInternalCommandListFlagBits::eOpen;
+		TST_ASSERT_MSG((cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list must be open to close it");
+		cmd.flags &= ~EInternalCommandListFlagBits::eOpen;
 		#endif
 		vkEndCommandBuffer(cmd.cmd);
 	}
@@ -3732,7 +3749,8 @@ namespace toaster::gpu
 		return texture->desc;
 	}
 
-	static auto create_swapchain_objects(GPUContext *p_ctx, Swapchain &p_swapchain, math::UInt2 p_extent, VkSwapchainKHR p_old_swapchain = nullptr) -> bool
+	static auto create_swapchain_objects(GPUContext *   p_ctx, Swapchain &p_swapchain, math::UInt2 p_extent,
+										 VkSwapchainKHR p_old_swapchain = nullptr) -> bool
 	{
 		VkSurfaceKHR surface{p_ctx->surfaces[p_swapchain.surface].surface};
 

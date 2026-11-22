@@ -42,18 +42,19 @@ namespace toaster
 		{
 		}
 
-		auto begin() const noexcept -> const Type * { return m_ptr; }
+		constexpr auto begin() const noexcept -> const Type * { return m_ptr; }
 
-		auto end() const noexcept -> const Type * { return m_ptr + m_count; }
+		constexpr auto end() const noexcept -> const Type * { return m_ptr + m_count; }
 
-		auto front() const noexcept -> const Type & { return *m_ptr; }
-		auto back() const noexcept -> const Type & { return *(m_ptr + m_count - 1); }
+		constexpr auto front() const noexcept -> const Type & { return *m_ptr; }
+		constexpr auto back() const noexcept -> const Type & { return *(m_ptr + m_count - 1); }
 
-		auto is_empty() const -> bool { return !m_count; }
-		auto size() const -> uint32 { return m_count; }
-		auto data() const -> const Type * { return m_ptr; }
+		constexpr auto is_empty() const -> bool { return !m_count; }
+		constexpr auto size() const -> uint32 { return m_count; }
+		constexpr auto size_bytes() const -> uint64 { return m_count * sizeof(Type); }
+		constexpr auto data() const -> const Type * { return m_ptr; }
 
-		auto operator[](uint32 p_index) const -> const Type & { return m_ptr[p_index]; }
+		constexpr auto operator[](uint32 p_index) const -> const Type & { return m_ptr[p_index]; }
 
 	private:
 		Type * m_ptr{nullptr};
