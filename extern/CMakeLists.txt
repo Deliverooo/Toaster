@@ -36,7 +36,20 @@ if (TOASTER_INSTALL)
 endif ()
 #rpmalloc ---
 
+#stb ---
 add_subdirectory(stb)
+#stb ---
+
+#fmt ---
+set(FMT_INSTALL ON CACHE BOOL "" FORCE)
+set(FMT_TEST OFF CACHE BOOL "" FORCE)
+set(FMT_MODULE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+		fmt
+		URL https://github.com/fmtlib/fmt/archive/refs/heads/main.zip
+)
+FetchContent_MakeAvailable(fmt)
+#fmt ---
 
 #Vulkan Headers ---
 set(VULKAN_HEADERS_ENABLE_MODULE OFF CACHE BOOL "" FORCE)
@@ -46,9 +59,9 @@ FetchContent_Declare(
 		URL https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/heads/main.zip
 )
 FetchContent_MakeAvailable(vulkan_headers)
+set(VULKAN_HEADERS_INSTALL_DIR ${vulkan_headers_SOURCE_DIR})
 #Vulkan Headers ---
 
-set(VULKAN_HEADERS_INSTALL_DIR ${vulkan_headers_SOURCE_DIR})
 
 #Vma Headers ---
 set(VMA_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
@@ -77,14 +90,14 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(glfw)
 #GLFW ---
 
-#KTX ---
-set(KTX_FEATURE_TESTS OFF CACHE BOOL "" FORCE)
-set(KTX_FEATURE_JS OFF CACHE BOOL "" FORCE)
-set(KTX_FEATURE_TOOLS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(
-		ktx
-		GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
-		GIT_TAG main
-)
-FetchContent_MakeAvailable(ktx)
-#KTX ---
+##KTX ---
+#set(KTX_FEATURE_TESTS OFF CACHE BOOL "" FORCE)
+#set(KTX_FEATURE_JS OFF CACHE BOOL "" FORCE)
+#set(KTX_FEATURE_TOOLS OFF CACHE BOOL "" FORCE)
+#FetchContent_Declare(
+#		ktx
+#		GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
+#		GIT_TAG main
+#)
+#FetchContent_MakeAvailable(ktx)
+##KTX ---

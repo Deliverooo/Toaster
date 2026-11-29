@@ -7,6 +7,7 @@
 #include "toast_lib/freelist_allocator.hpp"
 #include "toast_lib/pool.hpp"
 #include "toast_lib/util_defines.h"
+#include "toast_lib/logging.hpp"
 
 #include <volk.h>
 #include <vk_mem_alloc.h>
@@ -154,10 +155,11 @@ namespace toaster::gpu
 
 	struct GPUContext
 	{
-		VkAllocationCallbacks allocatorCallbacks{}; // Allows me to use rpmalloc for Vulkan host memory allocations
-		VkInstance            vulkanInstance{nullptr};
-		VkPhysicalDevice      physicalDevice{nullptr};
-		VkDevice              logicalDevice{nullptr};
+		VkAllocationCallbacks    allocatorCallbacks{}; // Allows me to use rpmalloc for Vulkan host memory allocations
+		VkInstance               vulkanInstance{nullptr};
+		VkDebugUtilsMessengerEXT debugMessenger{nullptr};
+		VkPhysicalDevice         physicalDevice{nullptr};
+		VkDevice                 logicalDevice{nullptr};
 
 		VkPhysicalDeviceProperties2                 deviceProperties;
 		VkPhysicalDeviceDescriptorHeapPropertiesEXT descriptorHeapProperties;
@@ -206,32 +208,25 @@ namespace toaster::gpu
 		return "Unknown";
 	}
 
-	static auto vk_debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT      p_message_severity, VkDebugUtilsMessageTypeFlagsEXT p_message_type,
-								  const VkDebugUtilsMessengerCallbackDataEXT *p_callback_data, [[maybe_unused]] void *            p_user_data) -> VkBool32
+	static auto VKAPI_ATTR VKAPI_CALL vk_debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT      p_message_severity, VkDebugUtilsMessageTypeFlagsEXT p_message_type,
+														const VkDebugUtilsMessengerCallbackDataEXT *p_callback_data, [[maybe_unused]] void *p_user_data) -> VkBool32
 	{
-		switch (p_message_severity)
-		{
-			case VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT:
-				std::printf("[Verbose] | Validation layer: %s | Message: %s", to_string(p_message_type).c_str(), p_callback_data->pMessage);
-				break;
-			case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT:
-				std::printf("[Info] | Validation layer: %s | Message: %s", to_string(p_message_type).c_str(), p_callback_data->pMessage);
-				break;
-			case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT:
-				std::printf("[Warning] | Validation layer: %s | Message: %s", to_string(p_message_type).c_str(), p_callback_data->pMessage);
-				break;
-			case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT:
-				std::printf("[Error] | Validation layer: %s | Message: %s", to_string(p_message_type).c_str(), p_callback_data->pMessage);
-				break;
-			default: break;
-		}
+		if (p_message_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+			log::error("Validation layer: {} | Message: {}", to_string(p_message_type), p_callback_data->pMessage);
+		else if (p_message_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
+			log::warn("Validation layer: {} | Message: {}", to_string(p_message_type), p_callback_data->pMessage);
+		else if (p_message_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT)
+			log::info("Validation layer: {} | Message: {}", to_string(p_message_type), p_callback_data->pMessage);
+		else if (p_message_severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT)
+			log::trace("Validation layer: {} | Message: {}", to_string(p_message_type), p_callback_data->pMessage);
+
 		return false;
 	}
 
 	#define TST_GPU_VK_CHECK_RESULT(__expr) do { if(__expr != VK_SUCCESS) { TST_PERMA_ASSERT(false); } } while(false)
 	#define TST_GPU_VK_CHECK_RESULT_MSG(__expr, __msg) do { if(__expr != VK_SUCCESS) { TST_PERMA_ASSERT_MSG(false, __msg); } } while(false)
 
-	#ifndef NDEBUG
+	#if TST_DEBUG
 	#define TST_GPU_VK_CHECK_RESULT_DEBUG(__expr) TST_GPU_VK_CHECK_RESULT(__expr)
 	#define TST_GPU_VK_CHECK_RESULT_MSG_DEBUG(__expr, __msg) TST_GPU_VK_CHECK_RESULT_MSG(__expr, __msg)
 	#else
@@ -937,9 +932,8 @@ namespace toaster::gpu
 	auto gpu_ctx_create(const GPUContextDesc &p_desc) -> GPUContext *
 	{
 		GPUContext *ctx{nullptr};
-		{
-			ctx = new GPUContext{};
-		}
+		ctx = static_cast<GPUContext *>(TST_MALLOC(sizeof(GPUContext)));
+		new(ctx) GPUContext{};
 
 		ctx->enableDebugInfo                 = p_desc.enableDebugInfo;
 		ctx->usingSwapchain                  = p_desc.usingSwapchain;
@@ -963,7 +957,7 @@ namespace toaster::gpu
 				if (p_alignment < alignof(std::max_align_t))
 					p_alignment = alignof(std::max_align_t);
 
-				return rpaligned_alloc(p_alignment, p_size);
+				return TST_ALIGNED_MALLOC(p_alignment, p_size);
 			}
 		};
 
@@ -978,14 +972,14 @@ namespace toaster::gpu
 
 				if (p_size == 0ull)
 				{
-					rpfree(p_original);
+					TST_ALIGNED_FREE(p_original);
 					return nullptr;
 				}
 
 				if (p_alignment < alignof(std::max_align_t))
 					p_alignment = alignof(std::max_align_t);
 
-				return rpaligned_realloc(p_original, p_alignment, p_size, 0ull, 0u);
+				return TST_ALIGNED_REALLOC(p_original, p_alignment, p_size);
 			}
 		};
 
@@ -996,7 +990,7 @@ namespace toaster::gpu
 				if (!p_memory)
 					return;
 
-				rpfree(p_memory);
+				TST_ALIGNED_FREE(p_memory);
 			}
 		};
 
@@ -1044,7 +1038,7 @@ namespace toaster::gpu
 			if (unsupported_extension != required_extensions.end())
 			{
 				// We can't continue without the required extensions, so terminate the program here
-				std::printf("Required extension \"%s\" is not supported", *unsupported_extension);
+				log::error("Required extension \"{}\" is not supported", *unsupported_extension);
 				TST_PERMA_ASSERT(false);
 			}
 
@@ -1070,11 +1064,11 @@ namespace toaster::gpu
 					})
 				};
 
-				// Check to see if there are any unsupported layers
+				// Check to see if there are any unsupporetd layers
 				if (unsupported_layer_it != required_validation_layers.end())
 				{
 					// We can't continue without the required validation layers, so terminate the program here
-					std::printf("Found unsupported validation layer: %s", *unsupported_layer_it);
+					log::error("Found unsupported validation layer: {}", *unsupported_layer_it);
 					TST_PERMA_ASSERT(false);
 				}
 			}
@@ -1122,6 +1116,12 @@ namespace toaster::gpu
 				TST_GPU_VK_CHECK_RESULT_MSG(vkCreateInstance(&instance_create_info, &ctx->allocatorCallbacks, &ctx->vulkanInstance), "Failed to create Vulkan instance");
 
 				volkLoadInstance(ctx->vulkanInstance); // Load all the instance-level Vulkan functions
+			}
+
+			if (p_desc.enableDebugInfo)
+			{
+				TST_GPU_VK_CHECK_RESULT_MSG_DEBUG(vkCreateDebugUtilsMessengerEXT(ctx->vulkanInstance,&debug_messenger_create_info, &ctx->allocatorCallbacks, &ctx->
+													  debugMessenger), "Failed to create debug messenger");
 			}
 		}
 		#pragma endregion
@@ -1579,6 +1579,9 @@ namespace toaster::gpu
 
 		vmaDestroyAllocator(p_ctx->allocator);
 		vkDestroyDevice(p_ctx->logicalDevice, &p_ctx->allocatorCallbacks);
+
+		if (p_ctx->enableDebugInfo)
+			vkDestroyDebugUtilsMessengerEXT(p_ctx->vulkanInstance, p_ctx->debugMessenger, &p_ctx->allocatorCallbacks);
 		vkDestroyInstance(p_ctx->vulkanInstance, &p_ctx->allocatorCallbacks);
 
 		for (uint32 i{0u}; i < c_queueCount; ++i)
@@ -1634,7 +1637,7 @@ namespace toaster::gpu
 
 		vkResetCommandPool(p_ctx->logicalDevice, cmd_allocator.pool, 0u);
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		p_ctx->commandLists.for_each(cmd_allocator.allocatedPrimaryLists, [](CommandList &p_list, uint32) -> void
 		{
 			p_list.flags &= ~EInternalCommandListFlagBits::eOpen;
@@ -1699,7 +1702,7 @@ namespace toaster::gpu
 		{
 			return CommandList{command_buffers[p_index], p_secondary ? EInternalCommandListFlagBits::eSecondary : EInternalCommandListFlagBits{0u}};
 		});
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
 		allocated_lists.insert(allocated_lists.end(), remaining_lists.begin(), remaining_lists.end());
 		#endif
@@ -1714,7 +1717,7 @@ namespace toaster::gpu
 
 		const bool secondary{cmd_list.flags & EInternalCommandListFlagBits::eSecondary};
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		// Remove the command list from the allocated lists
 		auto &allocated_lists{secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
 		std::erase(allocated_lists, p_cmd_list);
@@ -1729,14 +1732,14 @@ namespace toaster::gpu
 	{
 		CommandAllocator &cmd_allocator{p_ctx->commandAllocators[p_cmd_allocator]};
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		p_ctx->commandLists.for_each(p_cmd_lists, [](const CommandList &p_cmd, uint32) -> void
 		{
 			TST_ASSERT_MSG(!(p_cmd.flags & EInternalCommandListFlagBits::eOpen), "Cannot free a command list that is open!");
 		});
 		#endif
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		// Remove the command lists from the allocated lists
 		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
 		for (const CommandListHandle cmd: p_cmd_lists)
@@ -1752,7 +1755,7 @@ namespace toaster::gpu
 	{
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		TST_ASSERT_MSG(!(cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list is already open");
 		cmd.flags |= EInternalCommandListFlagBits::eOpen;
 		#endif
@@ -1817,7 +1820,7 @@ namespace toaster::gpu
 	{
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		TST_ASSERT_MSG((cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list must be open to close it");
 		cmd.flags &= ~EInternalCommandListFlagBits::eOpen;
 		#endif
@@ -3749,8 +3752,7 @@ namespace toaster::gpu
 		return texture->desc;
 	}
 
-	static auto create_swapchain_objects(GPUContext *   p_ctx, Swapchain &p_swapchain, math::UInt2 p_extent,
-										 VkSwapchainKHR p_old_swapchain = nullptr) -> bool
+	static auto create_swapchain_objects(GPUContext *p_ctx, Swapchain &p_swapchain, math::UInt2 p_extent, VkSwapchainKHR p_old_swapchain = nullptr) -> bool
 	{
 		VkSurfaceKHR surface{p_ctx->surfaces[p_swapchain.surface].surface};
 

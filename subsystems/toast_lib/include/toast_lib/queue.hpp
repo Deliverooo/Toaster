@@ -7,8 +7,8 @@
 namespace toaster
 {
 	template<typename Type>
-	using Deque = std::deque<Type, STLAllocator<Type>>;
+	using Deque = std::deque<Type, STLAllocator<Type> >;
 
 	template<typename Type>
-	using Queue = std::queue<Type, Deque<Type>>;
+	using Queue = std::queue<Type, Deque<Type> >;
 }

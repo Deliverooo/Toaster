@@ -10,6 +10,8 @@
 #include <dwmapi.h>
 #include <GLFW/glfw3native.h>
 
+#include "toast_lib/toast_assert.hpp"
+
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
@@ -259,7 +261,7 @@ namespace toaster::knl
 	auto window_submit_and_present(Window &p_window, gpu::FrameContext *p_frame_ctx, gpu::CommandListHandle p_cmd) -> void
 	{
 		const bool success{gpu::submit_and_present(p_frame_ctx, p_window.swapchain, p_cmd)};
-		TST_ASSERT(success);
+		TST_PERMA_ASSERT(success);
 
 		// Set the current key states to the previous ones
 		input_update(&p_window.cbData.inputCtx);

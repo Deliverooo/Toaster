@@ -34,15 +34,19 @@ endif ()
 set(CMAKE_CXX_FLAGS ${CXX_FLAGS})
 
 option(TOASTER_INSTALL "Generate install targets for toaster" ON)
+option(TOASTER_USE_RPMALLOC "Use rpmalloc for memory allocations" OFF)
 option(TOASTER_BUILD_TEST "Build the Toaster test (Requires the Vulkan SDK for glslangValidator shader compilation)" ON)
 option(TST_BUILD_SHARED_LIBS "Compile ToastGPU, ToastRender and ToastKernel as shared libraries" OFF)
 
 add_compile_definitions(VK_USE_PLATFORM_WIN32_KHR)
 add_compile_definitions(NOMINMAX)
 
+add_compile_definitions("$<$<CONFIG:Debug>:TST_DEBUG=1>" "$<$<CONFIG:Release>:TST_DEBUG=0>")
+
 include(GNUInstallDirs) # Allow subsystems to access CMAKE_INSTALL_XXX variables
 
 add_subdirectory(extern)
+
 add_subdirectory(subsystems)
 
 if (TOASTER_INSTALL)

@@ -1,3 +1,4 @@
+#ifdef TST_USE_RPMALLOC
 /* rpnew.h  -  Memory allocator  -  2017 Mattias Jansson
  *
  * SPDX-FileCopyrightText: 2017 Mattias Jansson
@@ -110,6 +111,8 @@ operator new[](std::size_t size, std::align_val_t align, const std::nothrow_t& t
 	(void)sizeof(tag);
 	return rpaligned_alloc(static_cast<size_t>(align), size);
 }
+
+#endif
 
 #endif
 

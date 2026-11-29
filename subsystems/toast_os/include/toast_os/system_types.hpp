@@ -4,6 +4,9 @@
 
 namespace toaster::os
 {
+	// Int boolean
+	using ibool = BOOL;
+
 	using byte  = BYTE;
 	using word  = WORD;
 	using dword = DWORD;

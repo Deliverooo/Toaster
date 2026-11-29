@@ -39,7 +39,7 @@ namespace toaster::gpu
 		{
 			const auto ctx{static_cast<AllocationContext *>(p_ctx)};
 
-			#ifndef NDEBUG
+			#if TST_DEBUG
 			if (const VirtualBlock *block{ctx->virtualBlocks.try_get(p_data->block)})
 				vmaVirtualFree(block->block, p_data->allocation);
 			else

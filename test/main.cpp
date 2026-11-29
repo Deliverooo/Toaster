@@ -1,5 +1,7 @@
 #include <filesystem>
-#include <iostream>
+
+#include <toast_lib/core_basic.hpp>
+
 #include <toast_os/console.hpp>
 #include <toast_os/entry_points.hpp>
 
@@ -18,29 +20,23 @@ using namespace toaster;
 #include <test.mesh.h>
 #include <test.frag.h>
 
-#include <ktx.h>
-
-#include <print>
-
-#pragma comment(lib, "winmm.lib")
-
 TST_OS_WINMAIN()
 {
-	#ifndef NDEBUG
-	os::output_console_create("Toaster Test Debug Output");
-	#endif
+	Allocator allocator{};
+	allocator_create(allocator);
 
-	rpmalloc_interface_t malloc_interface{};
-	malloc_interface.error_callback = +[](CString p_message) -> void
-	{
-		printf("rpmalloc Error: %s\n", p_message);
-	};
-	rpmalloc_initialize(&malloc_interface);
+	os::OutputConsole output_console{};
+	os::output_console_create(output_console, L"Toaster Test Output");
+
+	Vector<String> vec{"Orbo", "Peeb", "Birb"};
+	log::trace("{}", vec);
+	log::info("{}", vec);
+	log::warn("{}", vec);
+	log::error("{}", vec);
 
 	#if 1
 
 	struct Application;
-
 	struct AppLayer
 	{
 		using InitFn     = void(*)(Application &, void *);
@@ -57,9 +53,7 @@ TST_OS_WINMAIN()
 
 		void *userData{nullptr}; // This could be a stack of heap pointer, as it is managed by the end-user
 	};
-
 	static constexpr uint32 c_max_frames_in_flight{3u};
-
 	struct Application
 	{
 		gpu::GPUContext *                 gpuCtx{nullptr};
@@ -82,50 +76,40 @@ TST_OS_WINMAIN()
 
 	{
 		// Create the GPU contexts
-		gpu::GPUContextDesc gpu_ctx_desc{};
-		#ifndef NDEBUG
-		gpu_ctx_desc.enableDebugInfo = false;
-		#else
-		gpu_ctx_desc.enableDebugInfo = false;
-		#endif
-		gpu_ctx_desc.usingSwapchain                  = true;
-		gpu_ctx_desc.maxConcurrentSwapchainWorkloads = c_max_frames_in_flight;
-		app.gpuCtx                                   = gpu::gpu_ctx_create(gpu_ctx_desc);
-		app.frameCtx                                 = gpu::frame_ctx_create(app.gpuCtx, gpu::FrameContextDesc{.maxFramesInFlight = c_max_frames_in_flight});
-		app.allocCtx                                 = gpu::allocation_ctx_create();
-		app.uploadCtx                                = gpu::upload_ctx_create(app.gpuCtx, app.allocCtx, gpu::UploadContextDesc{.maxAllocationCommandLists = 2u});
-
+		app.gpuCtx = gpu::gpu_ctx_create(gpu::GPUContextDesc{
+											 .enableDebugInfo = TST_DEBUG,
+											 .usingSwapchain = true,
+											 .maxConcurrentSwapchainWorkloads = c_max_frames_in_flight
+										 });
+		app.frameCtx     = gpu::frame_ctx_create(app.gpuCtx, gpu::FrameContextDesc{.maxFramesInFlight = c_max_frames_in_flight});
+		app.allocCtx     = gpu::allocation_ctx_create();
+		app.uploadCtx    = gpu::upload_ctx_create(app.gpuCtx, app.allocCtx, gpu::UploadContextDesc{.maxAllocationCommandLists = 2u});
 		app.resourceHeap = gpu::resource_descriptor_heap_create(app.gpuCtx, {128u, 128u});
 		app.samplerHeap  = gpu::sampler_descriptor_heap_create(app.gpuCtx, {8u});
-
 		knl::window_init_api();
-
 		knl::WindowDesc window_desc{};
 		window_desc.title          = "Toaster Test";
 		window_desc.size           = {1920u, 1080u};
 		window_desc.startMaximized = false;
 		knl::window_create(app.window, app.gpuCtx, window_desc);
-
 		knl::window_set_event_callback_user_data(app.window, &app);
 		knl::window_set_event_callback(app.window, +[](knl::Event &p_event, void *p_user_data) -> void
 		{
 			for (const auto app{static_cast<Application *>(p_user_data)}; const auto &layer: app->layers)
 			{
 				if (p_event.isHandled())
-					continue;
+					continue ;
 
 				if (layer.onEventFn)
 					layer.onEventFn(*app, layer.userData, p_event);
 			}
 		});
-
 		struct RenderTexture
 		{
 			gpu::TextureHandle      texture{nullptr};
 			gpu::StateTrackerHandle stateTracker{nullptr};
 			uint32                  shaderReadHeapSlot;
 		};
-
 		struct TestLayer
 		{
 			rnd::MeshManager *    meshMngr;
@@ -138,12 +122,10 @@ TST_OS_WINMAIN()
 
 			uint32 samplerHeapId;
 		};
-
 		TestLayer test_layer{};
-
 		AppLayer &app_layer{app.layers[0u]};
 		app_layer.userData = &test_layer;
-		app_layer.initFn   = +[](Application &p_app, void *p_layer) mutable -> void
+		app_layer.initFn   = +[ ](Application &p_app, void *p_layer) mutable -> void
 		{
 			auto layer{static_cast<TestLayer *>(p_layer)};
 
@@ -152,89 +134,86 @@ TST_OS_WINMAIN()
 			const gpu::ResourceDescriptorHeapHandle resource_heap{p_app.resourceHeap};
 			const gpu::SamplerDescriptorHeapHandle  sampler_heap{p_app.samplerHeap};
 
-			{
-				uint32 gpu_subgroup_size{gpu::adapter_get_subgroup_size(gpu_ctx)};
-				std::println("GPU subgroup size: {}", gpu_subgroup_size);
-			}
+			uint32 gpu_subgroup_size{gpu::adapter_get_subgroup_size(gpu_ctx)};
 
 			layer->testTexture.texture            = gpu::texture_register_null(gpu_ctx);
 			layer->testTexture.stateTracker       = gpu::state_tracker_register(upload_ctx, 1u);
 			layer->testTexture.shaderReadHeapSlot = gpu::resource_descriptor_heap_alloc_texture_slot(gpu_ctx, resource_heap);
 
-			{
-				std::filesystem::path texture_path{R"(C:\dev\Orbos_Exile\resources\textures\olive_delights.ktx2)"};
-
-				ktxTexture *texture{nullptr};
-
-				KTX_error_code result = ktxTexture_CreateFromNamedFile(texture_path.string().c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
-
-				if (result != KTX_SUCCESS)
-					TST_PERMA_ASSERT(false);
-
-				if (texture->classId != ktxTexture2_c)
-				{
-					TST_PERMA_ASSERT(false);
-					ktxTexture_Destroy(texture);
-				}
-
-				ktxTexture2 *kTexture2 = reinterpret_cast<ktxTexture2 *>(texture);
-
-				if (ktxTexture2_NeedsTranscoding(kTexture2))
-				{
-					ktx_transcode_fmt_e targetFormat = KTX_TTF_BC7_RGBA;
-
-					result = ktxTexture2_TranscodeBasis(kTexture2, targetFormat, 0);
-					if (result != KTX_SUCCESS)
-					{
-						TST_PERMA_ASSERT(false);
-						ktxTexture_Destroy(texture);
-					}
-				}
-				uint32_t width        = kTexture2->baseWidth;
-				uint32_t height       = kTexture2->baseHeight;
-				uint32_t numMipLevels = kTexture2->numLevels;
-				uint32_t vkFormat     = kTexture2->vkFormat;
-
-				gpu::TextureDesc texture_desc{};
-				texture_desc.extent      = {width, height, 1u};
-				texture_desc.mipCount    = numMipLevels;
-				texture_desc.layerCount  = 1u;
-				texture_desc.type        = gpu::ETextureType::e2D;
-				texture_desc.sampleCount = gpu::ESampleCount::e1;
-				texture_desc.format      = gpu::format_from_vk_format(vkFormat);
-				texture_desc.usage       = gpu::ETextureUsageFlagBits::eSampled | gpu::ETextureUsageFlagBits::eTransferSrc | gpu::ETextureUsageFlagBits::eTransferDst;
-
-				gpu::texture_create_into(gpu_ctx, layer->testTexture.texture, texture_desc);
-				gpu::resource_descriptor_heap_write_texture(gpu_ctx, resource_heap, layer->testTexture.shaderReadHeapSlot, layer->testTexture.texture, false);
-
-				std::vector<gpu::BufferTextureCopyRegion> bufferCopyRegions(numMipLevels);
-				for (uint32 level{0u}; level < numMipLevels; ++level)
-				{
-					ktx_size_t offset = 0;
-					ktxTexture_GetImageOffset(texture, level, 0, 0, &offset);
-
-					auto &copy_region{bufferCopyRegions[level]};
-
-					copy_region.bufferOffset                  = offset;
-					copy_region.textureSubresource.mipLevel   = level;
-					copy_region.textureSubresource.baseLayer  = 0;
-					copy_region.textureSubresource.layerCount = 1;
-					copy_region.textureExtent.x               = std::max(1u, width >> level);
-					copy_region.textureExtent.y               = std::max(1u, height >> level);
-					copy_region.textureExtent.z               = 1;
-				}
-
-				gpu::TextureUploadDesc texture_upload_desc{};
-				texture_upload_desc.data          = texture->pData;
-				texture_upload_desc.size          = ktxTexture_GetDataSize(texture);
-				texture_upload_desc.uploadRegions = bufferCopyRegions;
-
-				gpu::upload_data_to_textures(upload_ctx, layer->testTexture.texture, texture_upload_desc, layer->testTexture.stateTracker);
-
-				ktxTexture_Destroy(texture);
-
-				gpu::state_tracker_wait_for(upload_ctx, layer->testTexture.stateTracker);
-			}
+			// {
+			// 	std::filesystem::path texture_path{R"(C:\dev\Orbos_Exile\resources\textures\olive_delights.ktx2)"};
+			//
+			// 	ktxTexture *texture{nullptr};
+			//
+			// 	KTX_error_code result = ktxTexture_CreateFromNamedFile(texture_path.string().c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
+			//
+			// 	if (result != KTX_SUCCESS)
+			// 		TST_PERMA_ASSERT(false);
+			//
+			// 	if (texture->classId != ktxTexture2_c)
+			// 	{
+			// 		TST_PERMA_ASSERT(false);
+			// 		ktxTexture_Destroy(texture);
+			// 	}
+			//
+			// 	ktxTexture2 *kTexture2 = reinterpret_cast<ktxTexture2 *>(texture);
+			//
+			// 	if (ktxTexture2_NeedsTranscoding(kTexture2))
+			// 	{
+			// 		ktx_transcode_fmt_e targetFormat = KTX_TTF_BC7_RGBA;
+			//
+			// 		result = ktxTexture2_TranscodeBasis(kTexture2, targetFormat, 0);
+			// 		if (result != KTX_SUCCESS)
+			// 		{
+			// 			TST_PERMA_ASSERT(false);
+			// 			ktxTexture_Destroy(texture);
+			// 		}
+			// 	}
+			// 	uint32_t width        = kTexture2->baseWidth;
+			// 	uint32_t height       = kTexture2->baseHeight;
+			// 	uint32_t numMipLevels = kTexture2->numLevels;
+			// 	uint32_t vkFormat     = kTexture2->vkFormat;
+			//
+			// 	gpu::TextureDesc texture_desc{};
+			// 	texture_desc.extent      = {width, height, 1u};
+			// 	texture_desc.mipCount    = numMipLevels;
+			// 	texture_desc.layerCount  = 1u;
+			// 	texture_desc.type        = gpu::ETextureType::e2D;
+			// 	texture_desc.sampleCount = gpu::ESampleCount::e1;
+			// 	texture_desc.format      = gpu::format_from_vk_format(vkFormat);
+			// 	texture_desc.usage       = gpu::ETextureUsageFlagBits::eSampled | gpu::ETextureUsageFlagBits::eTransferSrc | gpu::ETextureUsageFlagBits::eTransferDst;
+			//
+			// 	gpu::texture_create_into(gpu_ctx, layer->testTexture.texture, texture_desc);
+			// 	gpu::resource_descriptor_heap_write_texture(gpu_ctx, resource_heap, layer->testTexture.shaderReadHeapSlot, layer->testTexture.texture, false);
+			//
+			// 	std::vector<gpu::BufferTextureCopyRegion> bufferCopyRegions(numMipLevels);
+			// 	for (uint32 level{0u}; level < numMipLevels; ++level)
+			// 	{
+			// 		ktx_size_t offset = 0;
+			// 		ktxTexture_GetImageOffset(texture, level, 0, 0, &offset);
+			//
+			// 		auto &copy_region{bufferCopyRegions[level]};
+			//
+			// 		copy_region.bufferOffset                  = offset;
+			// 		copy_region.textureSubresource.mipLevel   = level;
+			// 		copy_region.textureSubresource.baseLayer  = 0;
+			// 		copy_region.textureSubresource.layerCount = 1;
+			// 		copy_region.textureExtent.x               = std::max(1u, width >> level);
+			// 		copy_region.textureExtent.y               = std::max(1u, height >> level);
+			// 		copy_region.textureExtent.z               = 1;
+			// 	}
+			//
+			// 	gpu::TextureUploadDesc texture_upload_desc{};
+			// 	texture_upload_desc.data          = texture->pData;
+			// 	texture_upload_desc.size          = ktxTexture_GetDataSize(texture);
+			// 	texture_upload_desc.uploadRegions = bufferCopyRegions;
+			//
+			// 	gpu::upload_data_to_textures(upload_ctx, layer->testTexture.texture, texture_upload_desc, layer->testTexture.stateTracker);
+			//
+			// 	ktxTexture_Destroy(texture);
+			//
+			// 	gpu::state_tracker_wait_for(upload_ctx, layer->testTexture.stateTracker);
+			// }
 
 			layer->samplerHeapId = gpu::sampler_descriptor_heap_alloc_sampler_slot(gpu_ctx, p_app.samplerHeap);
 
@@ -423,9 +402,7 @@ TST_OS_WINMAIN()
 
 			gpu::cmd_end_rendering(gpu_ctx, p_cmd);
 		};
-
 		app.layers[0u].initFn(app, app.layers[0u].userData);
-
 		Vector<gpu::CommandAllocatorHandle> command_allocators(app.maxFramesInFlight);
 		Vector<gpu::CommandListHandle>      command_lists(app.maxFramesInFlight);
 		for (uint32 i{0u}; i < app.maxFramesInFlight; ++i)
@@ -433,11 +410,9 @@ TST_OS_WINMAIN()
 			command_allocators[i] = gpu::cmd_allocator_create(app.gpuCtx, gpu::EQueueType::eGraphics);
 			gpu::cmd_list_allocate_n(app.gpuCtx, command_allocators[i], std::span<gpu::CommandListHandle>{&command_lists[i], 1ull});
 		}
-
-		timeBeginPeriod(1u);
-
 		auto last_time{std::chrono::steady_clock::now()};
-		gpu::swapchain_set_max_framerate(app.gpuCtx, app.window.swapchain, gpu::c_uncappedFramerate); // vkSetLatencySleepModeNV
+		gpu::swapchain_set_max_framerate(app.gpuCtx, app.window.swapchain, gpu::c_uncappedFramerate);
+		// vkSetLatencySleepModeNV
 		while (true)
 		{
 			gpu::swapchain_wait_for_framerate(app.gpuCtx, app.window.swapchain); // vkLatencySleepNV + vkWaitSemaphores
@@ -494,23 +469,17 @@ TST_OS_WINMAIN()
 
 			app.frameIndex = (app.frameIndex + 1u) % app.maxFramesInFlight;
 		}
-
-		timeEndPeriod(1u);
-
 		gpu::wait_queue_idle(app.gpuCtx, gpu::EQueueType::eGraphics); // Wait for the commands lists to finish before destroying the allocators
 		for (auto &alloc: command_allocators)
 			gpu::cmd_allocator_destroy(app.gpuCtx, alloc);
-
 		gpu::wait_idle(app.gpuCtx);
 		gpu::poll_uploads(app.uploadCtx);
-
 		for (const auto &layer: app.layers)
 		{
 			if (layer.destroyFn)
 				layer.destroyFn(app, layer.userData);
 		}
 		knl::window_destroy(app.window);
-
 		gpu::upload_ctx_destroy(app.uploadCtx);
 		gpu::frame_ctx_destroy(app.frameCtx);
 		gpu::allocation_ctx_destroy(app.allocCtx);
@@ -521,11 +490,9 @@ TST_OS_WINMAIN()
 
 	#endif
 
-	rpmalloc_finalize();
+	os::output_console_destroy(output_console);
 
-	#ifndef NDEBUG
-	os::output_console_destroy();
-	#endif
+	allocator_destroy(allocator);
 
 	return 0;
 }

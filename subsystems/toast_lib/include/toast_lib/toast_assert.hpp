@@ -6,7 +6,7 @@
 TST_LIB_API void printAssertFailed(const char *p_file, int p_line, const char *p_function, const char *p_expression);
 TST_LIB_API void printAssertFailedMsg(const char *p_file, int p_line, const char *p_function, const char *p_expression, const char *p_message);
 
-#ifndef NDEBUG
+#if TST_DEBUG
 
 #define TST_ASSERT(__expr)\
 	do { if(!(__expr))\

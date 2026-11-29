@@ -43,6 +43,9 @@ namespace toaster::gpu
 	// p_expected_uploads are the number of transfer operations that need to complete before the state tracker is destroyed
 	auto TST_GPU_API state_tracker_register(UploadContext *p_ctx, uint32 p_expected_uploads) -> StateTrackerHandle;
 
+	// This can only be used after state_tracker_register, but before any uploads have been submitted to it.
+	auto TST_GPU_API state_tracker_free(UploadContext *p_ctx, StateTrackerHandle p_state_tracker) -> void;
+
 	// Invokes when the state tracker has finished processing all the associated uploads
 	auto TST_GPU_API state_tracker_register_ready_callback(UploadContext *p_ctx, StateTrackerHandle p_state_tracker, StateTrackerReadyFn p_ready_callback) -> void;
 	// If the state tracker has been destroyed, then it is considered 'ready'

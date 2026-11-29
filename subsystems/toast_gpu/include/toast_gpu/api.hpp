@@ -987,8 +987,8 @@ namespace toaster::gpu
 	auto TST_GPU_API swapchain_resize(GPUContext *p_ctx, SwapchainHandle p_swapchain, math::UInt2 p_extent) -> bool;
 	// Resize is identical to 'Recreate'...
 
-	[[nodiscard]] auto TST_GPU_API swapchain_acquire_next_image(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> TextureHandle;
 	// If the image was unable to be acquired. Returns a null handle
+	[[nodiscard]] auto TST_GPU_API swapchain_acquire_next_image(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> TextureHandle;
 
 	// Fancy way of saying present src to general
 	auto TST_GPU_API swapchain_insert_pre_render_resource_barrier(GPUContext *p_ctx, CommandListHandle p_cmd_list, TextureHandle p_attachment_texture) -> void;

@@ -406,6 +406,15 @@ namespace toaster::gpu
 		return out_handle;
 	}
 
+	auto state_tracker_free(UploadContext *p_ctx, StateTrackerHandle p_state_tracker) -> void
+	{
+		p_ctx->stateTrackers.destroy(p_state_tracker);
+
+		mtx_lock(&p_ctx->aliveStateTrackerMtx);
+		std::erase(p_ctx->aliveStateTrackers, p_state_tracker);
+		mtx_unlock(&p_ctx->aliveStateTrackerMtx);
+	}
+
 	auto state_tracker_register_ready_callback(UploadContext *p_ctx, StateTrackerHandle p_state_tracker, StateTrackerReadyFn p_ready_callback) -> void
 	{
 		StateTracker *tracker{p_ctx->stateTrackers.try_get(p_state_tracker)};
@@ -570,7 +579,7 @@ namespace toaster::gpu
 			for (auto &region: region_vec)
 				region.srcOffset += upload_task.stagingAllocation.offset + offset; // The offset has to be relative to the staging allocation
 
-			TST_PERMA_ASSERT(offset + desc.size < total_size);
+			TST_PERMA_ASSERT_MSG(offset + desc.size < total_size, "Uploaded buffers' size is greater than the total size!");
 			offset += desc.size;
 			offset = TST_ALIGN(offset, 16u); // Now it is "safe"
 		}

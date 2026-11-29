@@ -8,7 +8,7 @@ target_link_libraries(toaster_test PRIVATE
 		Toaster::ToastLib
 		Toaster::ToastOS
 		Toaster::ToastKernel
-		ktx
+#		ktx
 )
 
 find_package(Vulkan REQUIRED COMPONENTS dxc glslangValidator shaderc_combined SPIRV-Tools)

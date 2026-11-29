@@ -49,7 +49,8 @@ namespace toaster::rnd
 		uint8 vertexCount{0u};
 		uint8 triangleCount{0u};
 
-		// Index into the per-mesh material array
+		// Index into a per-mesh material array.
+		// Because I don't want to hard code materials inside of the mesh system, you will have to provide a custom per-mesh material indirection table
 		uint16 materialIndex{0u}; // Unless your mesh has > 65,535 materials, you should be ok with a uint16
 	};
 
@@ -64,7 +65,6 @@ namespace toaster::rnd
 		uint32 meshletBufferOffset{0u};
 		uint32 meshletVertexBufferOffset{0u};
 		uint32 meshletTriangleBufferOffset{0u};
-		uint32 materialIndirectionBufferOffset{0u};
 
 		uint8 vertexBufferPageSlot{0u};
 		uint8 meshletBufferPageSlot{0u};
@@ -83,15 +83,11 @@ namespace toaster::rnd
 
 	struct TST_RENDER_API StaticMesh
 	{
-		Vector<MaterialHandle> materials; // The actual materials the meshlets hold indices to
-
-		_PageAllocation              vertexBufferAllocation;
-		_PageAllocation              meshletBufferAllocation;
-		_PageAllocation              meshletVertexBufferAllocation;
-		_PageAllocation              meshletTriangleBufferAllocation;
-		gpu::VirtualAllocationHandle materialIndirectionBufferAllocation{nullptr};
-		uint32                       materialIndirectionBufferOffset{0u};
-		uint32                       metadataIndex;
+		_PageAllocation vertexBufferAllocation;
+		_PageAllocation meshletBufferAllocation;
+		_PageAllocation meshletVertexBufferAllocation;
+		_PageAllocation meshletTriangleBufferAllocation;
+		uint32          metadataIndex;
 
 		math::Float4 boundingSphere{0.0f, 0.0f, 0.0f, 1.0f};
 	};
@@ -100,16 +96,12 @@ namespace toaster::rnd
 
 	struct TST_RENDER_API DynamicMesh
 	{
-		Vector<MaterialHandle> materials; // The actual materials the meshlets hold indices to
-
-		_PageAllocation              vertexBufferAllocation;
-		_PageAllocation              skinningWeightDataAllocation;
-		_PageAllocation              meshletBufferAllocation;
-		_PageAllocation              meshletVertexBufferAllocation;
-		_PageAllocation              meshletTriangleBufferAllocation;
-		gpu::VirtualAllocationHandle materialIndirectionBufferAllocation{nullptr};
-		uint32                       materialIndirectionBufferOffset{0u};
-		uint32                       metadataIndex;
+		_PageAllocation vertexBufferAllocation;
+		_PageAllocation skinningWeightDataAllocation;
+		_PageAllocation meshletBufferAllocation;
+		_PageAllocation meshletVertexBufferAllocation;
+		_PageAllocation meshletTriangleBufferAllocation;
+		uint32          metadataIndex;
 
 		// Bounding sphere for the bind pose
 		math::Float4 boundingSphere{0.0f, 0.0f, 0.0f, 1.0f};
@@ -132,7 +124,6 @@ namespace toaster::rnd
 	auto TST_RENDER_API mesh_mngr_create(const MeshManagerDesc &p_desc) -> MeshManager *;
 	auto TST_RENDER_API mesh_mngr_destroy(MeshManager *p_mngr) -> void;
 	auto TST_RENDER_API mesh_mngr_get_mesh_metadata_buffer_address(const MeshManager *p_mngr) -> gpu::DeviceAddress;
-	auto TST_RENDER_API mesh_mngr_get_material_indirection_buffer_address(const MeshManager *p_mngr) -> gpu::DeviceAddress;
 
 	#pragma region static
 
@@ -140,11 +131,10 @@ namespace toaster::rnd
 	auto TST_RENDER_API TST_MATH_CALLCONV static_mesh_upload_data(MeshManager *p_mngr, StaticMeshHandle p_static_mesh, gpu::StateTrackerHandle p_state_tracker,
 																  InitialiserList<const MeshVertex> p_vertices, InitialiserList<const Meshlet> p_meshlets,
 																  InitialiserList<const uint32> p_meshlet_vertices, InitialiserList<const uint8> p_meshlet_indices,
-																  InitialiserList<const MaterialHandle> p_materials, math::Vector p_bounding_sphere) -> void;
+																  math::Vector p_bounding_sphere) -> void;
 	auto TST_RENDER_API TST_MATH_CALLCONV static_mesh_create(MeshManager *p_mngr, gpu::StateTrackerHandle p_state_tracker, InitialiserList<const MeshVertex> p_vertices,
 															 InitialiserList<const Meshlet> p_meshlets, InitialiserList<const uint32> p_meshlet_vertices,
-															 InitialiserList<const uint8> p_meshlet_indices, InitialiserList<const MaterialHandle> p_materials,
-															 math::Vector p_bounding_sphere) -> StaticMeshHandle;
+															 InitialiserList<const uint8> p_meshlet_indices, math::Vector p_bounding_sphere) -> StaticMeshHandle;
 	auto TST_RENDER_API static_mesh_destroy(MeshManager *p_mngr, StaticMeshHandle p_static_mesh) -> void;
 
 	auto TST_RENDER_API static_mesh_get(const MeshManager *p_mngr, StaticMeshHandle p_static_mesh) -> const StaticMesh &;

@@ -50,12 +50,6 @@ namespace toaster::rnd
 		PageAllocator meshletVertexPager;
 		PageAllocator meshletTrianglePager;
 
-		// This is more than enough. E.g. Sponza only uses 27-30 materials, which is 30 * sizeof(uint32) = 120 bytes
-		static constexpr uint64 materialIndirectionBufferSize{1000u * 1000u}; // (1,000,000 materials)
-		gpu::BufferHandle       materialIndirectionBuffer{nullptr};
-		gpu::DeviceAddress      materialIndirectionBufferAddress{gpu::nullGpuPtr};
-		gpu::VirtualBlockHandle materialIndirectionBlock{nullptr};
-
 		gpu::BufferHandle  meshMetadataBuffer{nullptr};
 		gpu::DeviceAddress meshMetadataBufferAddress{gpu::nullGpuPtr};
 
@@ -202,16 +196,6 @@ namespace toaster::rnd
 		page_allocator_create(mngr, &mngr->meshletVertexPager, MeshManager::meshletVertexPageSize);
 		page_allocator_create(mngr, &mngr->meshletTrianglePager, MeshManager::meshletTrianglePageSize);
 
-		static constexpr uint64 c_material_indirection_buffer_size{MeshManager::materialIndirectionBufferSize * sizeof(uint32)};
-
-		gpu::BufferDesc material_indirection_buffer_desc{};
-		material_indirection_buffer_desc.size       = c_material_indirection_buffer_size;
-		material_indirection_buffer_desc.usage      = gpu::EBufferUsageFlagBits::eTransferDst | gpu::EBufferUsageFlagBits::eStorageBuffer;
-		material_indirection_buffer_desc.memoryType = gpu::EMemoryType::eDeviceLocal;
-		mngr->materialIndirectionBuffer             = gpu::buffer_create(p_desc.gpuCtx, material_indirection_buffer_desc);
-		mngr->materialIndirectionBufferAddress      = gpu::buffer_get_address(p_desc.gpuCtx, mngr->materialIndirectionBuffer);
-		mngr->materialIndirectionBlock              = gpu::virtual_block_create(p_desc.allocCtx, c_material_indirection_buffer_size);
-
 		gpu::BufferDesc static_mesh_metadata_buffer_desc{};
 		static_mesh_metadata_buffer_desc.size       = 1028u * 1028u * sizeof(MeshMetadata); // 28 Mib / ~ 1 million meshes
 		static_mesh_metadata_buffer_desc.usage      = gpu::EBufferUsageFlagBits::eTransferDst | gpu::EBufferUsageFlagBits::eStorageBuffer;
@@ -223,8 +207,6 @@ namespace toaster::rnd
 		mngr->staticMeshes.setDestructorFn(+[](StaticMesh *p_data, void *p_user_data) -> void
 		{
 			const auto mngr{static_cast<MeshManager *>(p_user_data)};
-
-			// p_data->meshlets.clear();
 
 			// TODO: Freeing these allocations should be deferred (while under the mutex lock in the local deferred scope)
 
@@ -239,11 +221,6 @@ namespace toaster::rnd
 				page_allocator_free_page_allocation(mngr, &mngr->meshletVertexPager, &p_data->meshletVertexBufferAllocation);
 			if (p_data->meshletTriangleBufferAllocation.allocation)
 				page_allocator_free_page_allocation(mngr, &mngr->meshletTrianglePager, &p_data->meshletTriangleBufferAllocation);
-			if (p_data->materialIndirectionBufferAllocation)
-				virtual_block_free(mngr->desc.allocCtx, p_data->materialIndirectionBufferAllocation);
-
-			p_data->materialIndirectionBufferAllocation = nullptr;
-			p_data->materialIndirectionBufferOffset     = 0u;
 
 			mtx_unlock(&mngr->pageMtx);
 		});
@@ -253,9 +230,8 @@ namespace toaster::rnd
 
 	auto mesh_mngr_destroy(MeshManager *p_mngr) -> void
 	{
-		gpu::GPUContext *       gpu_ctx{p_mngr->desc.gpuCtx};
-		gpu::AllocationContext *alloc_ctx{p_mngr->desc.allocCtx};
-		gpu::UploadContext *    upload_ctx{p_mngr->desc.uploadCtx};
+		gpu::GPUContext *   gpu_ctx{p_mngr->desc.gpuCtx};
+		gpu::UploadContext *upload_ctx{p_mngr->desc.uploadCtx};
 
 		gpu::wait_idle(gpu_ctx); // Make sure all the state trackers are ready to be destroyed
 		gpu::poll_uploads(upload_ctx);
@@ -263,8 +239,6 @@ namespace toaster::rnd
 		p_mngr->staticMeshes.clear();
 
 		gpu::buffer_destroy(gpu_ctx, p_mngr->meshMetadataBuffer);
-		gpu::buffer_destroy(gpu_ctx, p_mngr->materialIndirectionBuffer);
-		gpu::virtual_block_destroy(alloc_ctx, p_mngr->materialIndirectionBlock);
 
 		page_allocator_destroy(p_mngr, &p_mngr->vertexPager);
 		page_allocator_destroy(p_mngr, &p_mngr->meshletPager);
@@ -281,28 +255,19 @@ namespace toaster::rnd
 		return p_mngr->meshMetadataBufferAddress;
 	}
 
-	auto mesh_mngr_get_material_indirection_buffer_address(const MeshManager *p_mngr) -> gpu::DeviceAddress
-	{
-		return p_mngr->materialIndirectionBufferAddress;
-	}
-
 	auto static_mesh_register(MeshManager *p_mngr) -> StaticMeshHandle
 	{
 		return p_mngr->staticMeshes.emplace(StaticMesh{});
 	}
 
-	auto TST_MATH_CALLCONV static_mesh_upload_data(MeshManager *                         p_mngr, StaticMeshHandle p_static_mesh, gpu::StateTrackerHandle p_state_tracker,
-												   InitialiserList<const MeshVertex>     p_vertices, InitialiserList<const Meshlet> p_meshlets,
-												   InitialiserList<const uint32>         p_meshlet_vertices, InitialiserList<const uint8> p_meshlet_indices,
-												   InitialiserList<const MaterialHandle> p_materials, math::Vector p_bounding_sphere) -> void
+	auto TST_MATH_CALLCONV static_mesh_upload_data(MeshManager *                     p_mngr, StaticMeshHandle p_static_mesh, gpu::StateTrackerHandle p_state_tracker,
+												   InitialiserList<const MeshVertex> p_vertices, InitialiserList<const Meshlet> p_meshlets,
+												   InitialiserList<const uint32>     p_meshlet_vertices, InitialiserList<const uint8> p_meshlet_indices,
+												   math::Vector                      p_bounding_sphere) -> void
 	{
-		gpu::AllocationContext *alloc_ctx{p_mngr->desc.allocCtx};
-		gpu::UploadContext *    upload_ctx{p_mngr->desc.uploadCtx};
+		gpu::UploadContext *upload_ctx{p_mngr->desc.uploadCtx};
 
 		StaticMesh &static_mesh{p_mngr->staticMeshes[p_static_mesh]};
-
-		// static_mesh.meshlets.assign_range(p_geometry_data.meshlets);
-		static_mesh.materials.assign_range(p_materials);
 
 		XMStoreFloat4(&static_mesh.boundingSphere, p_bounding_sphere);
 
@@ -310,7 +275,6 @@ namespace toaster::rnd
 		const uint64 meshlet_buffer_size{p_meshlets.size_bytes()};
 		const uint64 meshlet_vertex_buffer_size{p_meshlet_vertices.size_bytes()};
 		const uint64 meshlet_triangle_buffer_size{p_meshlet_indices.size_bytes()};
-		const uint64 material_indirection_buffer_size{p_materials.size_bytes()};
 
 		mtx_lock(&p_mngr->pageMtx);
 
@@ -321,18 +285,9 @@ namespace toaster::rnd
 		page_allocator_allocate_across_pages(p_mngr, &p_mngr->meshletTrianglePager, meshlet_triangle_buffer_size, alignof(uint8),
 											 &static_mesh.meshletTriangleBufferAllocation);
 
-		static_mesh.materialIndirectionBufferAllocation = gpu::virtual_block_allocate(alloc_ctx, p_mngr->materialIndirectionBlock, material_indirection_buffer_size,
-																					  alignof(uint32));
-		static_mesh.materialIndirectionBufferOffset = gpu::virtual_allocation_get_offset(alloc_ctx, static_mesh.materialIndirectionBufferAllocation);
-
 		mtx_unlock(&p_mngr->pageMtx);
 
-		// The material ids are just the indices into the pool and also the gpu buffer
-		const Vector<uint32> material_indirection_buffer_data{
-			static_mesh.materials | std::views::transform([](const MaterialHandle p_handle) -> uint32 { return p_handle.getId(); }) | std::ranges::to<Vector<uint32> >()
-		};
-
-		Array<gpu::BufferUploadDesc, 6u> upload_descs;
+		Array<gpu::BufferUploadDesc, 5u> upload_descs;
 
 		gpu::BufferUploadDesc &vertex_upload_desc{upload_descs[0u]};
 		vertex_upload_desc.size = vertex_buffer_size;
@@ -358,21 +313,14 @@ namespace toaster::rnd
 		gpu::BufferCopyRegion meshlet_index_copy_region{0ull, static_mesh.meshletTriangleBufferAllocation.offset, meshlet_triangle_buffer_size};
 		meshlet_index_upload_desc.uploadRegions = meshlet_index_copy_region;
 
-		gpu::BufferUploadDesc &material_indirection_upload_desc{upload_descs[4u]};
-		material_indirection_upload_desc.size = material_indirection_buffer_size;
-		material_indirection_upload_desc.data = material_indirection_buffer_data.data();
-		gpu::BufferCopyRegion material_indirection_copy_region{0ull, static_mesh.materialIndirectionBufferOffset, material_indirection_buffer_size};
-		material_indirection_upload_desc.uploadRegions = material_indirection_copy_region;
-
 		MeshMetadata metadata{};
 		XMStoreFloat4(&metadata.boundingSphere, p_bounding_sphere);
 		metadata.meshletCount = p_meshlets.size();
 
-		metadata.vertexBufferOffset              = static_cast<uint32>(static_mesh.vertexBufferAllocation.offset / sizeof(MeshVertex));
-		metadata.meshletBufferOffset             = static_cast<uint32>(static_mesh.meshletBufferAllocation.offset / sizeof(Meshlet));
-		metadata.meshletVertexBufferOffset       = static_cast<uint32>(static_mesh.meshletVertexBufferAllocation.offset / sizeof(uint32));
-		metadata.meshletTriangleBufferOffset     = static_cast<uint32>(static_mesh.meshletTriangleBufferAllocation.offset / sizeof(uint8));
-		metadata.materialIndirectionBufferOffset = static_cast<uint32>(static_mesh.materialIndirectionBufferOffset / sizeof(uint32));
+		metadata.vertexBufferOffset          = static_cast<uint32>(static_mesh.vertexBufferAllocation.offset / sizeof(MeshVertex));
+		metadata.meshletBufferOffset         = static_cast<uint32>(static_mesh.meshletBufferAllocation.offset / sizeof(Meshlet));
+		metadata.meshletVertexBufferOffset   = static_cast<uint32>(static_mesh.meshletVertexBufferAllocation.offset / sizeof(uint32));
+		metadata.meshletTriangleBufferOffset = static_cast<uint32>(static_mesh.meshletTriangleBufferAllocation.offset / sizeof(uint8));
 
 		metadata.vertexBufferPageSlot          = static_cast<uint8>(static_mesh.vertexBufferAllocation.heapSlot);
 		metadata.meshletBufferPageSlot         = static_cast<uint8>(static_mesh.meshletBufferAllocation.heapSlot);
@@ -381,7 +329,7 @@ namespace toaster::rnd
 
 		const uint64 metadata_offset{p_static_mesh.getId() * sizeof(MeshMetadata)};
 
-		gpu::BufferUploadDesc &metadata_upload_desc{upload_descs[5u]};
+		gpu::BufferUploadDesc &metadata_upload_desc{upload_descs[4u]};
 		metadata_upload_desc.size = sizeof(MeshMetadata);
 		metadata_upload_desc.data = &metadata;
 		gpu::BufferCopyRegion metadata_copy_region{0ull, metadata_offset, sizeof(MeshMetadata)};
@@ -392,18 +340,16 @@ namespace toaster::rnd
 										static_mesh.meshletBufferAllocation.buffer,
 										static_mesh.meshletVertexBufferAllocation.buffer,
 										static_mesh.meshletTriangleBufferAllocation.buffer,
-										p_mngr->materialIndirectionBuffer,
 										p_mngr->meshMetadataBuffer
 									}, upload_descs, p_state_tracker);
 	}
 
 	auto TST_MATH_CALLCONV static_mesh_create(MeshManager *p_mngr, gpu::StateTrackerHandle p_state_tracker, InitialiserList<const MeshVertex> p_vertices,
 											  InitialiserList<const Meshlet> p_meshlets, InitialiserList<const uint32> p_meshlet_vertices,
-											  InitialiserList<const uint8> p_meshlet_indices, InitialiserList<const MaterialHandle> p_materials,
-											  math::Vector p_bounding_sphere) -> StaticMeshHandle
+											  InitialiserList<const uint8> p_meshlet_indices, math::Vector p_bounding_sphere) -> StaticMeshHandle
 	{
 		const StaticMeshHandle out_handle{static_mesh_register(p_mngr)};
-		static_mesh_upload_data(p_mngr, out_handle, p_state_tracker, p_vertices, p_meshlets, p_meshlet_vertices, p_meshlet_indices, p_materials, p_bounding_sphere);
+		static_mesh_upload_data(p_mngr, out_handle, p_state_tracker, p_vertices, p_meshlets, p_meshlet_vertices, p_meshlet_indices, p_bounding_sphere);
 		return out_handle;
 	}
 

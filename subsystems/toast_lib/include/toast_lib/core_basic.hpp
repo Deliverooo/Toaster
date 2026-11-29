@@ -5,6 +5,8 @@
 #include "dependencies.hpp"
 #include "handle.hpp"
 #include "initialiser_list.hpp"
+#include "logging.hpp"
+#include "logging.hpp"
 #include "string.hpp"
 #include "system_types.h"
 #include "toast_assert.hpp"

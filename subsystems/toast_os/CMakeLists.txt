@@ -11,6 +11,8 @@ target_include_directories(ToastOS PUBLIC
 
 target_sources(ToastOS PRIVATE ${SRC})
 
+target_link_libraries(ToastOS PRIVATE dwmapi uxtheme)
+
 add_compile_definitions(ToastOS PUBLIC TST_OS_BUILD_DLL)
 add_compile_definitions(ToastOS PRIVATE TST_OS_DLL_EXPORT)
 

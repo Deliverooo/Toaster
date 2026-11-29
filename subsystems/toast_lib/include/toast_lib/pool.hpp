@@ -1,7 +1,6 @@
 #pragma once
 
 #include <atomic>
-#include <span>
 #include <threads.h>
 
 #include "array.hpp"
@@ -268,7 +267,7 @@ namespace toaster
 			mtx_unlock(&m_allocationMtx);
 		}
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		auto operator[](HandleType p_handle) -> TData &
 		{
 			TData *data{try_get(p_handle)};
@@ -285,7 +284,7 @@ namespace toaster
 		}
 		#endif
 
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		auto operator[](HandleType p_handle) const -> const TData &
 		{
 			const TData *data{try_get(p_handle)};
@@ -435,7 +434,7 @@ namespace toaster
 				{
 					for (uint32 j{0u}; j < PageSize; ++j)
 						std::destroy_at(&page[j].metadata);
-					rpfree(page);
+					TST_FREE(page);
 					m_pages[i].store(nullptr, std::memory_order_relaxed);
 				}
 			}
@@ -595,7 +594,7 @@ namespace toaster
 
 		void _allocate_page(uint32 p_page_index)
 		{
-			auto new_page{static_cast<PageSlot *>(rpmalloc(c_pageSizeBytes))};
+			auto new_page{static_cast<PageSlot *>(TST_MALLOC(c_pageSizeBytes))};
 
 			TST_PERMA_ASSERT_MSG(new_page, "Failed to allocate FixedPool page!");
 

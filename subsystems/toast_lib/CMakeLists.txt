@@ -1,6 +1,6 @@
 set(SRC
 		${CMAKE_CURRENT_SOURCE_DIR}/src/toast_assert.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/src/memory.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/src/allocator.cpp
 )
 
 add_library(ToastLib STATIC) # There is no reason why Toast Lib should be shared
@@ -11,7 +11,14 @@ target_include_directories(ToastLib PUBLIC
 		$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
 target_sources(ToastLib PRIVATE ${SRC})
-target_link_libraries(ToastLib PUBLIC rpmalloc::rpmalloc)
+
+target_link_libraries(ToastLib PUBLIC fmt::fmt)
+
+if (TOASTER_USE_RPMALLOC)
+	target_link_libraries(ToastLib PUBLIC rpmalloc::rpmalloc)
+	add_compile_definitions(ToastLib PUBLIC TST_USE_RPMALLOC)
+endif ()
+
 
 if (TOASTER_INSTALL)
 	install(TARGETS ToastLib

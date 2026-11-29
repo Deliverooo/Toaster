@@ -5,6 +5,8 @@
 #include <threads.h>
 #include <variant>
 
+#include "toast_lib/toast_assert.hpp"
+
 namespace toaster::gpu
 {
 	// "Standard" boilerplate for visiting variants
@@ -199,7 +201,7 @@ namespace toaster::gpu
 
 	auto defer_buffer_heap_slot_freeing_n(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_buffer_slots) -> void
 	{
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		for (const uint32 slot: p_buffer_slots)
 			TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid buffer heap slot");
 		#endif
@@ -216,7 +218,7 @@ namespace toaster::gpu
 
 	auto defer_texture_heap_slot_freeing_n(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_texture_slots) -> void
 	{
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		for (const uint32 slot: p_texture_slots)
 			TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid texture heap slot");
 		#endif
@@ -233,7 +235,7 @@ namespace toaster::gpu
 
 	auto defer_sampler_Heap_slot_freeing_n(FrameContext *p_ctx, SamplerDescriptorHeapHandle p_sampler_heap, InitialiserList<const uint32> p_sampler_slots) -> void
 	{
-		#ifndef NDEBUG
+		#if TST_DEBUG
 		for (const uint32 slot: p_sampler_slots)
 			TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid sampler heap slot");
 		#endif
