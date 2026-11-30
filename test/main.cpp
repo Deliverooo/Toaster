@@ -28,12 +28,6 @@ TST_OS_WINMAIN()
 	os::OutputConsole output_console{};
 	os::output_console_create(output_console, L"Toaster Test Output");
 
-	Vector<String> vec{"Orbo", "Peeb", "Birb"};
-	log::trace("{}", vec);
-	log::info("{}", vec);
-	log::warn("{}", vec);
-	log::error("{}", vec);
-
 	#if 1
 
 	struct Application;

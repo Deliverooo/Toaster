@@ -684,7 +684,7 @@ namespace toaster::gpu
 
 	struct TST_GPU_API GPUContextDesc
 	{
-		bool enableDebugInfo{true}; // Translates directly to whether validation layers are enabled.
+		bool enableDebugInfo{true}; // Translates directly to whether validation layers are enabled. most of the time you should set this to TST_DEBUG
 		bool usingSwapchain{true};  // If true, the GPUContext will use the required instance and device extensions
 
 		// I think this can differ from the max frames in flight, but I wouldn't risk it.
@@ -778,7 +778,7 @@ namespace toaster::gpu
 	auto TST_GPU_API cmd_push_data(GPUContext *p_ctx, CommandListHandle p_cmd_list, const void *p_data, uint64 p_size, uint32 p_offset = 0u) -> void;
 
 	template<typename TData>
-	auto TST_GPU_API cmd_push_data(GPUContext *p_ctx, CommandListHandle p_cmd_list, const TData &p_data, uint32 p_offset = 0u) -> void
+	auto cmd_push_data(GPUContext *p_ctx, CommandListHandle p_cmd_list, const TData &p_data, uint32 p_offset = 0u) -> void
 	{
 		cmd_push_data(p_ctx, p_cmd_list, &p_data, sizeof(TData), p_offset);
 	}
@@ -975,7 +975,8 @@ namespace toaster::gpu
 
 	#pragma region swapchain
 
-	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent, uint32 p_target_min_image_count = 3u) -> SwapchainHandle;
+	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent,
+													uint32      p_target_min_image_count = 3u) -> SwapchainHandle;
 	auto TST_GPU_API swapchain_destroy(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void;
 
 	constexpr uint32 c_uncappedFramerate{UINT32_MAX};

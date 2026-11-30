@@ -28,17 +28,18 @@ namespace toaster
 		}
 
 		template<uint64 Size>
-		constexpr InitialiserList(const Type (&p_ptr)[Size]) noexcept : m_ptr(p_ptr), m_count(Size)
+		constexpr InitialiserList(const Type (&p_ptr)[Size]) noexcept : m_ptr(p_ptr), m_count(static_cast<uint32>(Size))
 		{
 		}
 
-		constexpr InitialiserList(const std::initializer_list<Type> &p_initialiser_list) noexcept : m_ptr(p_initialiser_list.begin()), m_count(p_initialiser_list.size())
+		constexpr InitialiserList(const std::initializer_list<Type> &p_initialiser_list) noexcept : m_ptr(p_initialiser_list.begin()),
+																									m_count(static_cast<uint32>(p_initialiser_list.size()))
 		{
 		}
 
 		template<typename TContainer> requires std::is_convertible_v<decltype(std::declval<TContainer>().data()), Type *> && std::is_convertible_v<decltype(std::declval<
 												   TContainer>().size()), std::size_t>
-		constexpr InitialiserList(const TContainer &p_container) : m_ptr(p_container.data()), m_count(p_container.size())
+		constexpr InitialiserList(const TContainer &p_container) : m_ptr(p_container.data()), m_count(static_cast<uint32>(p_container.size()))
 		{
 		}
 

@@ -16,9 +16,11 @@ target_link_libraries(ToastLib PUBLIC fmt::fmt)
 
 if (TOASTER_USE_RPMALLOC)
 	target_link_libraries(ToastLib PUBLIC rpmalloc::rpmalloc)
-	add_compile_definitions(ToastLib PUBLIC TST_USE_RPMALLOC)
+	target_compile_definitions(ToastLib PUBLIC "TST_USE_RPMALLOC")
 endif ()
 
+tst_add_default_compile_definitions(ToastLib)
+tst_add_default_compile_options(ToastLib)
 
 if (TOASTER_INSTALL)
 	install(TARGETS ToastLib

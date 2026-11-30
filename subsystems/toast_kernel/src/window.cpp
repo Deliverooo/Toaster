@@ -146,7 +146,7 @@ namespace toaster::knl
 			TST_GET_CALLBACK_DATA();
 
 			Vector<String> filepaths(p_path_count);
-			for (uint32 i{0u}; i < p_path_count; ++i)
+			for (uint32 i{0u}; i < static_cast<uint32>(p_path_count); ++i)
 				filepaths[i] = p_paths[i];
 
 			TST_DISPATCH_EVENT(WindowFileDropEvent, filepaths);

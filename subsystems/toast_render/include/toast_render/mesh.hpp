@@ -15,8 +15,7 @@
 
 namespace toaster::rnd
 {
-	struct Material;
-	TST_DECLARE_HANDLE(Material);
+	TST_DECLARE_HANDLE(Material, TST_RENDER_API);
 
 	struct TST_RENDER_API MeshVertex
 	{
@@ -92,7 +91,7 @@ namespace toaster::rnd
 		math::Float4 boundingSphere{0.0f, 0.0f, 0.0f, 1.0f};
 	};
 
-	TST_DECLARE_HANDLE(StaticMesh);
+	TST_DECLARE_HANDLE(StaticMesh, TST_RENDER_API);
 
 	struct TST_RENDER_API DynamicMesh
 	{
@@ -107,9 +106,9 @@ namespace toaster::rnd
 		math::Float4 boundingSphere{0.0f, 0.0f, 0.0f, 1.0f};
 	};
 
-	TST_DECLARE_HANDLE(DynamicMesh);
+	TST_DECLARE_HANDLE(DynamicMesh,  TST_RENDER_API);
 
-	struct MeshManager;
+	struct TST_RENDER_API MeshManager;
 
 	// All the context the mesh manager needs to operate
 	struct TST_RENDER_API MeshManagerDesc

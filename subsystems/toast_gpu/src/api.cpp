@@ -236,13 +236,10 @@ namespace toaster::gpu
 
 	#define STYPE(__type) VK_STRUCTURE_TYPE_##__type
 
-	auto is_device_suitable(VkPhysicalDevice p_physical_device, std::span<CString> p_required_extensions) -> bool
+	auto is_device_suitable(VkPhysicalDevice p_physical_device, const VkPhysicalDeviceProperties &p_props, std::span<CString> p_required_extensions) -> bool
 	{
-		VkPhysicalDeviceProperties device_properties;
-		vkGetPhysicalDeviceProperties(p_physical_device, &device_properties);
-
 		// We need Vulkan 1.4 for the descriptor heap extension.
-		if (device_properties.apiVersion < VK_API_VERSION_1_4)
+		if (p_props.apiVersion < VK_API_VERSION_1_4)
 			return false;
 
 		uint32 queue_family_property_count;
@@ -1038,8 +1035,8 @@ namespace toaster::gpu
 			if (unsupported_extension != required_extensions.end())
 			{
 				// We can't continue without the required extensions, so terminate the program here
-				log::error("Required extension \"{}\" is not supported", *unsupported_extension);
-				TST_PERMA_ASSERT(false);
+				TST_LOG_ERROR("Required instance extension \"{}\" is not supported", *unsupported_extension);
+				return nullptr;
 			}
 
 			Vector<CString> required_validation_layers;
@@ -1068,8 +1065,8 @@ namespace toaster::gpu
 				if (unsupported_layer_it != required_validation_layers.end())
 				{
 					// We can't continue without the required validation layers, so terminate the program here
-					log::error("Found unsupported validation layer: {}", *unsupported_layer_it);
-					TST_PERMA_ASSERT(false);
+					TST_LOG_ERROR("Validation layer \"{}\" is not supported. Try disabling enableDebugInfo.", *unsupported_layer_it);
+					return nullptr;
 				}
 			}
 
@@ -1103,25 +1100,29 @@ namespace toaster::gpu
 			instance_create_info.sType                   = STYPE(INSTANCE_CREATE_INFO);
 			instance_create_info.pNext                   = nullptr;
 			instance_create_info.pApplicationInfo        = &application_info;
-			instance_create_info.enabledExtensionCount   = required_extensions.size();
+			instance_create_info.enabledExtensionCount   = static_cast<uint32>(required_extensions.size());
 			instance_create_info.ppEnabledExtensionNames = required_extensions.data();
 
 			if (p_desc.enableDebugInfo)
 			{
-				instance_create_info.enabledLayerCount   = required_validation_layers.size();
+				instance_create_info.enabledLayerCount   = static_cast<uint32>(required_validation_layers.size());
 				instance_create_info.ppEnabledLayerNames = required_validation_layers.data();
 				instance_create_info.pNext               = &debug_messenger_create_info;
 			}
-			{
-				TST_GPU_VK_CHECK_RESULT_MSG(vkCreateInstance(&instance_create_info, &ctx->allocatorCallbacks, &ctx->vulkanInstance), "Failed to create Vulkan instance");
 
-				volkLoadInstance(ctx->vulkanInstance); // Load all the instance-level Vulkan functions
+			if (vkCreateInstance(&instance_create_info, &ctx->allocatorCallbacks, &ctx->vulkanInstance) != VK_SUCCESS)
+			{
+				TST_LOG_ERROR("Failed to create Vulkan instance!");
+				return nullptr;
 			}
 
-			if (p_desc.enableDebugInfo)
+			volkLoadInstance(ctx->vulkanInstance); // Load all the instance-level Vulkan functions
+
+			if (p_desc.enableDebugInfo && vkCreateDebugUtilsMessengerEXT(ctx->vulkanInstance, &debug_messenger_create_info, &ctx->allocatorCallbacks,
+																		 &ctx->debugMessenger) != VK_SUCCESS)
 			{
-				TST_GPU_VK_CHECK_RESULT_MSG_DEBUG(vkCreateDebugUtilsMessengerEXT(ctx->vulkanInstance,&debug_messenger_create_info, &ctx->allocatorCallbacks, &ctx->
-													  debugMessenger), "Failed to create debug messenger");
+				TST_LOG_ERROR("Failed to create Vulkan debug messenger");
+				return nullptr;
 			}
 		}
 		#pragma endregion
@@ -1152,30 +1153,59 @@ namespace toaster::gpu
 			if (physical_device_count == 0u)
 			{
 				// If your gpu does not have Vulkan support, we can't use Vulkan
-				TST_PERMA_ASSERT_MSG(false, "Failed to find physical devices with Vulkan support");
+				TST_LOG_ERROR("Failed to find physical devices with Vulkan support");
+				return nullptr;
 			}
 
 			Vector<VkPhysicalDevice> physical_devices(physical_device_count);
 			vkEnumeratePhysicalDevices(ctx->vulkanInstance, &physical_device_count, physical_devices.data());
 
-			const auto device_it{
-				std::ranges::find_if(physical_devices, [&required_device_extensions](const VkPhysicalDevice p_device)
-				{
-					return is_device_suitable(p_device, required_device_extensions);
-				})
-			};
+			Vector<VkPhysicalDeviceProperties> device_properties(physical_device_count);
+			for (uint32 i{0u}; i < physical_device_count; ++i)
+				vkGetPhysicalDeviceProperties(physical_devices[i], &device_properties[i]);
 
-			if (device_it == physical_devices.end())
+			if (p_desc.enableDebugInfo)
 			{
-				TST_PERMA_ASSERT_MSG(false, "Failed to find suitable physical device");
+				TST_LOG_INFO("Found {} physical devices that support Vulkan:", physical_device_count);
+
+				for (uint32 i{0u}; i < physical_device_count; ++i)
+				{
+					const auto &properties{device_properties[i]};
+					TST_LOG_INFO("\t{}", properties.deviceName);
+				}
 			}
 
-			ctx->physicalDevice = *device_it;
+			uint32 device_index{UINT32_MAX};
+			for (uint32 i{0u}; i < physical_device_count; ++i)
+			{
+				if (is_device_suitable(physical_devices[i], device_properties[i], required_device_extensions))
+				{
+					device_index = i;
+					break;
+				}
+			}
+
+			if (device_index == UINT32_MAX)
+			{
+				TST_LOG_ERROR("Failed to find suitable physical device");
+				return nullptr;
+			}
+
+			ctx->physicalDevice = physical_devices[device_index];
+
+			if (p_desc.enableDebugInfo)
+			{
+				const auto &properties{device_properties[device_index]};
+				TST_LOG_INFO("Using physical device: {}\n", properties.deviceName);
+			}
 
 			select_queue_family_indices(ctx->physicalDevice, ctx->queueFamilyIndices, p_desc.usingSwapchain);
 
 			if (ctx->queueFamilyIndices[EQueueType::eGraphics] == UINT32_MAX)
-				TST_PERMA_ASSERT_MSG(false, "Failed to find a graphics queue family");
+			{
+				TST_LOG_ERROR("Failed to find a graphics queue family!");
+				return nullptr;
+			}
 
 			ctx->hasDedicatedTransferQueue = (ctx->queueFamilyIndices[EQueueType::eTransfer] != UINT32_MAX);
 
@@ -1194,6 +1224,9 @@ namespace toaster::gpu
 			vkGetPhysicalDeviceProperties2(ctx->physicalDevice, &ctx->deviceProperties);
 
 			ctx->subgroupSize = subgroup_properties.subgroupSize;
+
+			if (p_desc.enableDebugInfo)
+				TST_LOG_INFO("Supported shader subgroup size: {}", ctx->subgroupSize);
 		}
 
 		#pragma endregion
@@ -1334,14 +1367,17 @@ namespace toaster::gpu
 			VkDeviceCreateInfo logical_device_create_info{};
 			logical_device_create_info.sType                   = STYPE(DEVICE_CREATE_INFO);
 			logical_device_create_info.flags                   = 0u;
-			logical_device_create_info.queueCreateInfoCount    = queue_create_infos.size();
+			logical_device_create_info.queueCreateInfoCount    = static_cast<uint32>(queue_create_infos.size());
 			logical_device_create_info.pQueueCreateInfos       = queue_create_infos.data();
-			logical_device_create_info.enabledExtensionCount   = required_device_extensions.size();
+			logical_device_create_info.enabledExtensionCount   = static_cast<uint32>(required_device_extensions.size());
 			logical_device_create_info.ppEnabledExtensionNames = required_device_extensions.data();
 			logical_device_create_info.pNext                   = &features_2;
 
-			TST_GPU_VK_CHECK_RESULT_MSG(vkCreateDevice(ctx->physicalDevice, &logical_device_create_info, &ctx->allocatorCallbacks, &ctx->logicalDevice),
-										"Failed to create logical device");
+			if (vkCreateDevice(ctx->physicalDevice, &logical_device_create_info, &ctx->allocatorCallbacks, &ctx->logicalDevice) != VK_SUCCESS)
+			{
+				TST_LOG_ERROR("Failed to create logical device!");
+				return nullptr;
+			}
 
 			// Graphics queue
 			vkGetDeviceQueue(ctx->logicalDevice, ctx->queueFamilyIndices[EQueueType::eGraphics], 0u, &ctx->queues[EQueueType::eGraphics]);
@@ -1360,8 +1396,12 @@ namespace toaster::gpu
 			for (uint32 queue_index{0u}; queue_index < c_queueCount; ++queue_index)
 			{
 				transient_command_pool_create_info.queueFamilyIndex = ctx->queueFamilyIndices[queue_index];
-				TST_GPU_VK_CHECK_RESULT_MSG(vkCreateCommandPool(ctx->logicalDevice, &transient_command_pool_create_info, &ctx->allocatorCallbacks, &ctx->transientPools[
-												queue_index]), "Failed to create transient command pool");
+				if (vkCreateCommandPool(ctx->logicalDevice, &transient_command_pool_create_info, &ctx->allocatorCallbacks, &ctx->transientPools[
+												queue_index]) != VK_SUCCESS)
+				{
+					TST_LOG_ERROR("Failed to create transient command pool");
+					return nullptr;
+				}
 			}
 
 			volkLoadDevice(ctx->logicalDevice); // Load all the device-level Vulkan functions
@@ -1423,7 +1463,7 @@ namespace toaster::gpu
 			{
 				const auto ctx{static_cast<GPUContext *>(p_ctx)};
 
-				#ifndef NDEGUG
+				#if TST_DEBUG
 				ctx->commandLists.for_each(p_data->allocatedPrimaryLists, [](const CommandList &p_cmd, uint32) -> void
 				{
 					TST_ASSERT_MSG(!(p_cmd.flags & EInternalCommandListFlagBits::eOpen), "Attempted to destroy command allocator with open command lists");
@@ -1434,8 +1474,8 @@ namespace toaster::gpu
 				});
 				ctx->commandLists.destroy_n(p_data->allocatedPrimaryLists);
 				ctx->commandLists.destroy_n(p_data->allocatedSecondaryLists);
-
 				#endif
+
 				ctx->commandLists.destroy_n(p_data->freePrimaryLists);
 				ctx->commandLists.destroy_n(p_data->freeSecondaryLists);
 
@@ -1792,7 +1832,7 @@ namespace toaster::gpu
 			for (uint32 i{0u}; i < p_inheritance_info->colourAttachmentFormats.size(); ++i)
 				colour_attachment_formats[i] = get_vk_format(p_inheritance_info->colourAttachmentFormats[i]);
 
-			rendering_inheritance_info.colorAttachmentCount    = colour_attachment_formats.size();
+			rendering_inheritance_info.colorAttachmentCount    = static_cast<uint32>(colour_attachment_formats.size());
 			rendering_inheritance_info.pColorAttachmentFormats = colour_attachment_formats.data();
 			rendering_inheritance_info.depthAttachmentFormat   = get_vk_format(p_inheritance_info->depthAttachmentFormat);
 			rendering_inheritance_info.stencilAttachmentFormat = get_vk_format(p_inheritance_info->stencilAttachmentFormat);
@@ -1871,7 +1911,7 @@ namespace toaster::gpu
 		VkDependencyInfo dependency_info{};
 		dependency_info.sType                    = STYPE(DEPENDENCY_INFO);
 		dependency_info.pNext                    = nullptr;
-		dependency_info.imageMemoryBarrierCount  = image_memory_barriers.size();
+		dependency_info.imageMemoryBarrierCount  = static_cast<uint32>(image_memory_barriers.size());
 		dependency_info.pImageMemoryBarriers     = image_memory_barriers.data();
 		dependency_info.bufferMemoryBarrierCount = 0u;
 		dependency_info.memoryBarrierCount       = 0u;
@@ -1947,7 +1987,7 @@ namespace toaster::gpu
 		submit_info.pWaitSemaphoreInfos      = p_wait_semaphore_infos.data();
 		submit_info.signalSemaphoreInfoCount = p_signal_semaphore_infos.size();
 		submit_info.pSignalSemaphoreInfos    = p_signal_semaphore_infos.data();
-		submit_info.commandBufferInfoCount   = command_buffer_submit_infos.size();
+		submit_info.commandBufferInfoCount   = static_cast<uint32>(command_buffer_submit_infos.size());
 		submit_info.pCommandBufferInfos      = command_buffer_submit_infos.data();
 
 		VkQueue queue{p_ctx->queues[static_cast<uint32>(p_queue_type)]};
@@ -1998,7 +2038,7 @@ namespace toaster::gpu
 			TST_ASSERT((p_cmd.flags & EInternalCommandListFlagBits::eSecondary) && !(p_cmd.flags & EInternalCommandListFlagBits::eOpen));
 			secondary_buffers[p_index] = p_cmd.cmd;
 		});
-		vkCmdExecuteCommands(cmd.cmd, secondary_buffers.size(), secondary_buffers.data());
+		vkCmdExecuteCommands(cmd.cmd, static_cast<uint32>(secondary_buffers.size()), secondary_buffers.data());
 	}
 
 	auto cmd_copy_buffer(GPUContext *                            p_ctx, CommandListHandle p_cmd_list, BufferHandle p_src_buffer, BufferHandle p_dst_buffer,
@@ -2009,7 +2049,7 @@ namespace toaster::gpu
 		Vector<VkBufferCopy2> copy_regions(p_copy_regions.size());
 		for (auto &&[i, copy_region]: std::views::enumerate(copy_regions))
 		{
-			const auto &src_region{p_copy_regions[i]};
+			const auto &src_region{p_copy_regions[static_cast<uint32>(i)]};
 
 			copy_region.sType     = STYPE(BUFFER_COPY_2);
 			copy_region.pNext     = nullptr;
@@ -2048,7 +2088,7 @@ namespace toaster::gpu
 		Vector<VkBufferImageCopy2> copy_regions(p_copy_regions.size());
 		for (auto &&[i, copy_region]: std::views::enumerate(copy_regions))
 		{
-			const auto &src_region{p_copy_regions[i]};
+			const auto &src_region{p_copy_regions[static_cast<uint32>(i)]};
 
 			// Use the actual extent if the region's extent is 0
 			const VkExtent3D image_extent{
@@ -2074,7 +2114,7 @@ namespace toaster::gpu
 		VkCopyBufferToImageInfo2 copy_buffer_to_image_info{};
 		copy_buffer_to_image_info.sType          = STYPE(COPY_BUFFER_TO_IMAGE_INFO_2);
 		copy_buffer_to_image_info.pNext          = nullptr;
-		copy_buffer_to_image_info.regionCount    = copy_regions.size();
+		copy_buffer_to_image_info.regionCount    = static_cast<uint32>(copy_regions.size());
 		copy_buffer_to_image_info.pRegions       = copy_regions.data();
 		copy_buffer_to_image_info.srcBuffer      = src_buffer.buffer;
 		copy_buffer_to_image_info.dstImage       = dst_texture.image;
@@ -2102,7 +2142,7 @@ namespace toaster::gpu
 		Vector<VkBufferMemoryBarrier2> buffer_barriers(p_buffer_memory_barriers.size());
 		for (auto &&[i, barrier]: std::views::enumerate(buffer_barriers))
 		{
-			const auto &src_barrier{p_buffer_memory_barriers[i]};
+			const auto &src_barrier{p_buffer_memory_barriers[static_cast<uint32>(i)]};
 
 			barrier.sType = STYPE(BUFFER_MEMORY_BARRIER_2);
 			barrier.pNext = nullptr;
@@ -2124,7 +2164,7 @@ namespace toaster::gpu
 		Vector<VkImageMemoryBarrier2> image_barriers(p_texture_memory_barriers.size());
 		for (auto &&[i, barrier]: std::views::enumerate(image_barriers))
 		{
-			const auto &   src_barrier{p_texture_memory_barriers[i]};
+			const auto &   src_barrier{p_texture_memory_barriers[static_cast<uint32>(i)]};
 			const Texture *texture{p_ctx->textures.try_get(src_barrier.texture)};
 
 			barrier.sType = STYPE(IMAGE_MEMORY_BARRIER_2);
@@ -2154,9 +2194,9 @@ namespace toaster::gpu
 		VkDependencyInfo dependency_info{};
 		dependency_info.sType                    = STYPE(DEPENDENCY_INFO);
 		dependency_info.pNext                    = nullptr;
-		dependency_info.imageMemoryBarrierCount  = image_barriers.size();
+		dependency_info.imageMemoryBarrierCount  = static_cast<uint32>(image_barriers.size());
 		dependency_info.pImageMemoryBarriers     = image_barriers.data();
-		dependency_info.bufferMemoryBarrierCount = buffer_barriers.size();
+		dependency_info.bufferMemoryBarrierCount = static_cast<uint32>(buffer_barriers.size());
 		dependency_info.pBufferMemoryBarriers    = buffer_barriers.data();
 		dependency_info.memoryBarrierCount       = 0u;
 
@@ -2390,7 +2430,7 @@ namespace toaster::gpu
 		};
 		rendering_info.layerCount           = 1u;
 		rendering_info.viewMask             = 0u; // I don't even know what ts is
-		rendering_info.colorAttachmentCount = colour_attachments.size();
+		rendering_info.colorAttachmentCount = static_cast<uint32>(colour_attachments.size());
 		rendering_info.pColorAttachments    = colour_attachments.data();
 		rendering_info.pDepthAttachment     = p_rendering_info.depthAttachment.has_value() ? &depth_attachment : nullptr;
 		rendering_info.pStencilAttachment   = p_rendering_info.stencilAttachment.has_value() ? &stencil_attachment : nullptr;
@@ -2627,7 +2667,7 @@ namespace toaster::gpu
 		for (uint32 i{0u}; i < p_masks.size(); ++i)
 			component_flags[i] = get_vk_colour_component_flags(p_masks[i]);
 
-		vkCmdSetColorWriteMaskEXT(cmd.cmd, p_first_attachment_index, component_flags.size(), component_flags.data());
+		vkCmdSetColorWriteMaskEXT(cmd.cmd, p_first_attachment_index, static_cast<uint32>(component_flags.size()), component_flags.data());
 	}
 
 	auto cmd_set_colour_blend_enable(GPUContext *p_ctx, CommandListHandle p_cmd_list, InitialiserList<const bool32> p_enables, uint32 p_first_attachment_index) -> void
@@ -2645,7 +2685,7 @@ namespace toaster::gpu
 		Vector<VkColorBlendEquationEXT> colour_blend_equations(p_blend_equations.size());
 		for (auto &&[i, equation]: std::views::enumerate(colour_blend_equations))
 		{
-			const auto &src_equation{p_blend_equations[i]};
+			const auto &src_equation{p_blend_equations[static_cast<uint32>(i)]};
 			equation.srcColorBlendFactor = get_vk_colour_blend_factor(src_equation.srcColorBlendFactor);
 			equation.dstColorBlendFactor = get_vk_colour_blend_factor(src_equation.dstColorBlendFactor);
 			equation.colorBlendOp        = get_vk_colour_blend_op(src_equation.colorBlendOp);
@@ -2653,7 +2693,7 @@ namespace toaster::gpu
 			equation.dstAlphaBlendFactor = get_vk_colour_blend_factor(src_equation.dstAlphaBlendFactor);
 			equation.alphaBlendOp        = get_vk_colour_blend_op(src_equation.alphaBlendOp);
 		}
-		vkCmdSetColorBlendEquationEXT(cmd.cmd, p_first_attachment_index, colour_blend_equations.size(), colour_blend_equations.data());
+		vkCmdSetColorBlendEquationEXT(cmd.cmd, p_first_attachment_index, static_cast<uint32>(colour_blend_equations.size()), colour_blend_equations.data());
 	}
 
 	auto cmd_draw(GPUContext *p_ctx, CommandListHandle p_cmd_list, uint32 p_vertex_count, uint32 p_instance_count, uint32 p_first_vertex, uint32 p_first_instance) -> void
@@ -2724,12 +2764,12 @@ namespace toaster::gpu
 
 	static auto get_texture_base_heap_slot(const ResourceDescriptorHeap &p_resource_heap, uint32 p_heap_slot) -> uint32
 	{
-		return p_heap_slot + (p_resource_heap.imageSegmentOffset / p_resource_heap.imageDescriptorSize);
+		return p_heap_slot + static_cast<uint32>(p_resource_heap.imageSegmentOffset / p_resource_heap.imageDescriptorSize);
 	}
 
 	static auto get_segment_relative_texture_heap_slot(const ResourceDescriptorHeap &p_resource_heap, uint32 p_heap_slot) -> uint32
 	{
-		return p_heap_slot - (p_resource_heap.imageSegmentOffset / p_resource_heap.imageDescriptorSize);
+		return p_heap_slot - static_cast<uint32>(p_resource_heap.imageSegmentOffset / p_resource_heap.imageDescriptorSize);
 	}
 
 	auto resource_descriptor_heap_create(GPUContext *p_ctx, const ResourceDescriptorHeapDesc &p_desc) -> ResourceDescriptorHeapHandle
@@ -3274,7 +3314,7 @@ namespace toaster::gpu
 		if (p_ctx->hasDedicatedTransferQueue)
 		{
 			buffer_create_info.sharingMode           = VK_SHARING_MODE_CONCURRENT;
-			buffer_create_info.queueFamilyIndexCount = queue_family_indices.size();
+			buffer_create_info.queueFamilyIndexCount = static_cast<uint32>(queue_family_indices.size());
 			buffer_create_info.pQueueFamilyIndices   = queue_family_indices.data();
 		}
 		else
@@ -3323,7 +3363,7 @@ namespace toaster::gpu
 		if (p_ctx->hasDedicatedTransferQueue)
 		{
 			buffer_create_info.sharingMode           = VK_SHARING_MODE_CONCURRENT;
-			buffer_create_info.queueFamilyIndexCount = queue_family_indices.size();
+			buffer_create_info.queueFamilyIndexCount = static_cast<uint32>(queue_family_indices.size());
 			buffer_create_info.pQueueFamilyIndices   = queue_family_indices.data();
 		}
 		else
@@ -3620,7 +3660,7 @@ namespace toaster::gpu
 		if (p_ctx->hasDedicatedTransferQueue)
 		{
 			image_create_info.sharingMode           = VK_SHARING_MODE_CONCURRENT;
-			image_create_info.queueFamilyIndexCount = queue_family_indices.size();
+			image_create_info.queueFamilyIndexCount = static_cast<uint32>(queue_family_indices.size());
 			image_create_info.pQueueFamilyIndices   = queue_family_indices.data();
 		}
 		else
@@ -3680,7 +3720,7 @@ namespace toaster::gpu
 		if (p_ctx->hasDedicatedTransferQueue)
 		{
 			image_create_info.sharingMode           = VK_SHARING_MODE_CONCURRENT;
-			image_create_info.queueFamilyIndexCount = queue_family_indices.size();
+			image_create_info.queueFamilyIndexCount = static_cast<uint32>(queue_family_indices.size());
 			image_create_info.pQueueFamilyIndices   = queue_family_indices.data();
 		}
 		else

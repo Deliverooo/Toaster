@@ -38,20 +38,43 @@ namespace toaster::log
 
 	#define TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, __level, __level_display)\
 	namespace __logger_namespace {\
-	template<typename... TArgs>\
-	constexpr auto __level(fmt::format_string<TArgs...> p_fmt, TArgs &&... p_args) -> void\
-	{\
-		auto now{std::chrono::system_clock::now()};\
-		fmt::println("["#__logger_name"] [{:%H:%M:%S}] ["#__level_display"] {}",\
-		now, fmt::styled(fmt::format(p_fmt, std::forward<TArgs>(p_args)...), ::toaster::log::_get_style((::toaster::log::ELogStyle::e##__level_display))));\
-	}\
+		template<typename... TArgs>\
+		constexpr auto __level(fmt::format_string<TArgs...> p_fmt, TArgs &&... p_args) -> void\
+		{\
+			auto now{std::chrono::system_clock::now()};\
+			fmt::println("["#__logger_name"] [{:%H:%M}] ["#__level_display"]: {}",\
+			now, fmt::styled(fmt::format(p_fmt, std::forward<TArgs>(p_args)...), ::toaster::log::_get_style((::toaster::log::ELogStyle::e##__level_display))));\
+		}\
 	}
 
-	TST_DECLARE_LOG_FN(, Toaster, trace, Trace)
+	#define TST_DECLARE_LOG_FUNCTIONS(__logger_namespace, __logger_name)\
+	TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, trace, Trace)\
+	TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, info, Info)\
+	TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, warn, Warn)\
+	TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, error, Error)\
+	namespace __logger_namespace { constexpr auto new_line() -> void { fmt::println(""); } }
 
-	TST_DECLARE_LOG_FN(, Toaster, info, Info)
-
-	TST_DECLARE_LOG_FN(, Toaster, warn, Warn)
-
-	TST_DECLARE_LOG_FN(, Toaster, error, Error)
+	TST_DECLARE_LOG_FUNCTIONS(, Toaster)
 }
+
+// Copy these for any other loggers
+
+#define TST_LOG_TRACE(...) ::toaster::log::trace(__VA_ARGS__)
+#define TST_LOG_INFO(...) ::toaster::log::info(__VA_ARGS__)
+#define TST_LOG_WARN(...) ::toaster::log::warn(__VA_ARGS__)
+#define TST_LOG_ERROR(...) ::toaster::log::error(__VA_ARGS__)
+#define TST_LOG_NEW_LINE() ::toaster::log::new_line()
+
+#if TST_DEBUG
+#define TST_DEBUG_LOG_TRACE(...) ::toaster::log::trace(__VA_ARGS__)
+#define TST_DEBUG_LOG_INFO(...) ::toaster::log::info(__VA_ARGS__)
+#define TST_DEBUG_LOG_WARN(...) ::toaster::log::warn(__VA_ARGS__)
+#define TST_DEBUG_LOG_ERROR(...) ::toaster::log::error(__VA_ARGS__)
+#define TST_DEBUG_LOG_NEW_LINE() ::toaster::log::new_line()
+#else
+#define TST_DEBUG_LOG_TRACE(...)
+#define TST_DEBUG_LOG_INFO(...)
+#define TST_DEBUG_LOG_WARN(...)
+#define TST_DEBUG_LOG_ERROR(...)
+#define TST_DEBUG_LOG_NEW_LINE()
+#endif

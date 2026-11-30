@@ -37,8 +37,8 @@ namespace toaster
 	};
 }
 
-#define TST_DECLARE_HANDLE(__tag) \
-struct __tag;\
+#define TST_DECLARE_HANDLE(__tag, __atribute) \
+struct __atribute __tag;\
 using __tag##Handle = ::toaster::Handle<__tag>
 
 template<typename Tag>

@@ -22,9 +22,12 @@ target_link_libraries(ToastKernel PUBLIC Toaster::ToastRender)
 target_link_libraries(ToastKernel PRIVATE dwmapi glfw)
 
 if (TST_BUILD_SHARED_LIBS)
-	add_compile_definitions(ToastKernel PUBLIC TST_KERNEL_BUILD_DLL)
-	add_compile_definitions(ToastKernel PRIVATE TST_KERNEL_DLL_EXPORT)
+	target_compile_definitions(ToastKernel PUBLIC TST_KERNEL_BUILD_DLL)
+	target_compile_definitions(ToastKernel PRIVATE TST_KERNEL_DLL_EXPORT)
 endif ()
+
+tst_add_default_compile_definitions(ToastKernel)
+tst_add_default_compile_options(ToastKernel)
 
 if (TOASTER_INSTALL)
 	install(TARGETS ToastKernel

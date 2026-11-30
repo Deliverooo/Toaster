@@ -18,8 +18,18 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" CACHE STRING "" FORCE)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" CACHE STRING "" FORCE)
 
+
 # Project definition
 project(Toaster LANGUAGES C CXX)
+
+macro(tst_add_default_compile_definitions p_target)
+	target_compile_definitions(${p_target} PUBLIC "_HAS_EXCEPTIONS=0" "NOMINMAX")
+	target_compile_definitions(${p_target} PUBLIC "$<$<CONFIG:Debug>:TST_DEBUG=1>" "$<$<CONFIG:Release>:TST_DEBUG=0>")
+endmacro()
+
+macro(tst_add_default_compile_options p_target)
+	target_compile_options(${p_target} PUBLIC "/experimental:c11atomics" "/MP" "/wd4251")
+endmacro()
 
 set(CXX_FLAGS)
 
@@ -27,8 +37,6 @@ if (MSVC)
 	set(CXX_FLAGS
 			"/W3 /O2 /Oi /Ot /Gy /Gw"
 	)
-	add_compile_options("/experimental:c11atomics" "/MP")
-	add_compile_definitions(_HAS_EXCEPTIONS=0)
 endif ()
 
 set(CMAKE_CXX_FLAGS ${CXX_FLAGS})
@@ -38,15 +46,11 @@ option(TOASTER_USE_RPMALLOC "Use rpmalloc for memory allocations" OFF)
 option(TOASTER_BUILD_TEST "Build the Toaster test (Requires the Vulkan SDK for glslangValidator shader compilation)" ON)
 option(TST_BUILD_SHARED_LIBS "Compile ToastGPU, ToastRender and ToastKernel as shared libraries" OFF)
 
-add_compile_definitions(VK_USE_PLATFORM_WIN32_KHR)
-add_compile_definitions(NOMINMAX)
-
-add_compile_definitions("$<$<CONFIG:Debug>:TST_DEBUG=1>" "$<$<CONFIG:Release>:TST_DEBUG=0>")
+#add_compile_definitions(VK_USE_PLATFORM_WIN32_KHR)
 
 include(GNUInstallDirs) # Allow subsystems to access CMAKE_INSTALL_XXX variables
 
 add_subdirectory(extern)
-
 add_subdirectory(subsystems)
 
 if (TOASTER_INSTALL)

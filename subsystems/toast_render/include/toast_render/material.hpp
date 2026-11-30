@@ -68,7 +68,7 @@ namespace toaster::rnd
 		}
 	};
 
-	TST_DECLARE_HANDLE(Material);
+	TST_DECLARE_HANDLE(Material, TST_RENDER_API);
 
 	struct MaterialManager;
 

@@ -20,9 +20,12 @@ target_sources(ToastRender PRIVATE ${RENDER_SRC})
 target_link_libraries(ToastRender PUBLIC Toaster::ToastGPU)
 
 if (TST_BUILD_SHARED_LIBS)
-	add_compile_definitions(ToastRender PUBLIC TST_RENDER_BUILD_DLL)
-	add_compile_definitions(ToastRender PRIVATE TST_RENDER_DLL_EXPORT)
+	target_compile_definitions(ToastRender PUBLIC "TST_RENDER_BUILD_DLL")
+	target_compile_definitions(ToastRender PRIVATE "TST_RENDER_DLL_EXPORT")
 endif ()
+
+tst_add_default_compile_definitions(ToastRender)
+tst_add_default_compile_options(ToastRender)
 
 if (TOASTER_INSTALL)
 	install(TARGETS ToastRender

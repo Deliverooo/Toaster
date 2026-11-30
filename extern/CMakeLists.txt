@@ -16,11 +16,14 @@ target_include_directories(rpmalloc PUBLIC
 		$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
 target_compile_definitions(rpmalloc PRIVATE
-		ENABLE_STATISTICS=1
-		ENABLE_ASSERTS=0
+		"ENABLE_STATISTICS=1"
+		"ENABLE_ASSERTS=0"
 )
 
 set_target_properties(rpmalloc PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+tst_add_default_compile_definitions(rpmalloc)
+tst_add_default_compile_options(rpmalloc)
 
 if (TOASTER_INSTALL)
 	install(TARGETS rpmalloc
@@ -78,6 +81,7 @@ FetchContent_Declare(
 		URL https://github.com/zeux/volk/archive/refs/heads/master.zip
 )
 FetchContent_MakeAvailable(volk)
+target_compile_definitions(volk PUBLIC "VK_USE_PLATFORM_WIN32_KHR")
 #Volk ---
 
 #GLFW ---
