@@ -1689,7 +1689,12 @@ namespace toaster::gpu
 
 	auto cmd_allocator_destroy(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void
 	{
-		TST_ASSERT_MSG(p_ctx->commandAllocators.is_valid(p_cmd_allocator), "Attempted to call cmd_allocator_destroy on invalid command allocator: {}", p_cmd_allocator);
+		CommandAllocator *cmd_allocator{p_ctx->commandAllocators.try_get(p_cmd_allocator)};
+		TST_ASSERT_MSG(cmd_allocator, "Attempted to call cmd_allocator_destroy on invalid command allocator: {}", p_cmd_allocator);
+		TST_ASSERT_MSG(cmd_allocator->allocatedPrimaryLists.empty(),
+					   "Attempted to call cmd_allocator_destroy on command allocator: {} before freeing all of it's primary command lists", p_cmd_allocator);
+		TST_ASSERT_MSG(cmd_allocator->allocatedSecondaryLists.empty(),
+					   "Attempted to call cmd_allocator_destroy on command allocator: {} before freeing all of it's secondary command lists", p_cmd_allocator);
 
 		mtx_lock(&p_ctx->freeCommandAllocatorMtx);
 		p_ctx->freeCommandAllocators.push_back(p_cmd_allocator);
@@ -1698,7 +1703,12 @@ namespace toaster::gpu
 
 	auto cmd_allocator_evict(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void
 	{
-		TST_ASSERT_MSG(p_ctx->commandAllocators.is_valid(p_cmd_allocator), "Attempted to call cmd_allocator_evict on invalid command allocator: {}", p_cmd_allocator);
+		CommandAllocator *cmd_allocator{p_ctx->commandAllocators.try_get(p_cmd_allocator)};
+		TST_ASSERT_MSG(cmd_allocator, "Attempted to cmd_allocator_evict cmd_allocator_destroy on invalid command allocator: {}", p_cmd_allocator);
+		TST_ASSERT_MSG(cmd_allocator->allocatedPrimaryLists.empty(),
+					   "Attempted to call cmd_allocator_evict on command allocator: {} before freeing all of it's primary command lists", p_cmd_allocator);
+		TST_ASSERT_MSG(cmd_allocator->allocatedSecondaryLists.empty(),
+					   "Attempted to call cmd_allocator_evict on command allocator: {} before freeing all of it's secondary command lists", p_cmd_allocator);
 
 		p_ctx->commandAllocators.destroy(p_cmd_allocator);
 	}
