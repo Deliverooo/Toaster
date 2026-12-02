@@ -8,6 +8,7 @@
 #include "toast_lib/pool.hpp"
 #include "toast_lib/util_defines.h"
 #include "toast_lib/logging.hpp"
+#include "toast_lib/format.hpp"
 
 #include <volk.h>
 #include <vk_mem_alloc.h>
@@ -19,7 +20,7 @@ namespace toaster::gpu
 		mtx_t bufferSlotMutex;
 		mtx_t imageSlotMutex;
 
-		VkBindHeapInfoEXT bindInfo;
+		VkBindHeapInfoEXT bindInfo; // Very useful to cache because this doesn't change after the heap is created
 
 		VkBuffer      heapBuffer{nullptr};
 		VmaAllocation heapAllocation{nullptr};
@@ -33,7 +34,7 @@ namespace toaster::gpu
 
 		VkDeviceSize bufferSegmentSize;
 
-		uint64       imageSegmentOffset;
+		uint64       imageSegmentOffset; // The same as bufferSegmentSize, but aligned to an image descriptor's required alignmenet
 		VkDeviceSize imageSegmentSize;
 	};
 
@@ -41,7 +42,7 @@ namespace toaster::gpu
 	{
 		mtx_t samplerSlotMutex;
 
-		VkBindHeapInfoEXT bindInfo;
+		VkBindHeapInfoEXT bindInfo; // Very useful to cache because this doesn't change after the heap is created
 
 		VkBuffer      heapBuffer{nullptr};
 		VmaAllocation heapAllocation{nullptr};
@@ -186,6 +187,10 @@ namespace toaster::gpu
 
 		Vector<TextureHandle> undefinedTextures; // All the textures that are in the undefined format and are awaiting a layout transition
 		mtx_t                 undefinedTexturesMutex;
+
+		// Command pool pooling...
+		Vector<CommandAllocatorHandle> freeCommandAllocators;
+		mtx_t                          freeCommandAllocatorMtx;
 
 		uint32 maxConcurrentSwapchainWorkloads{3u};
 		uint32 subgroupSize{32u};
@@ -939,6 +944,7 @@ namespace toaster::gpu
 		for (uint32 i{0u}; i < c_queueCount; ++i)
 			mtx_init(&ctx->queueMutexes[i], mtx_plain);
 		mtx_init(&ctx->undefinedTexturesMutex, mtx_plain);
+		mtx_init(&ctx->freeCommandAllocatorMtx, mtx_plain);
 
 		volkInitialize(); // Load vkGetInstanceProcAddress from the dll
 
@@ -1396,8 +1402,8 @@ namespace toaster::gpu
 			for (uint32 queue_index{0u}; queue_index < c_queueCount; ++queue_index)
 			{
 				transient_command_pool_create_info.queueFamilyIndex = ctx->queueFamilyIndices[queue_index];
-				if (vkCreateCommandPool(ctx->logicalDevice, &transient_command_pool_create_info, &ctx->allocatorCallbacks, &ctx->transientPools[
-												queue_index]) != VK_SUCCESS)
+				if (vkCreateCommandPool(ctx->logicalDevice, &transient_command_pool_create_info, &ctx->allocatorCallbacks, &ctx->transientPools[queue_index]) !=
+					VK_SUCCESS)
 				{
 					TST_LOG_ERROR("Failed to create transient command pool");
 					return nullptr;
@@ -1612,6 +1618,7 @@ namespace toaster::gpu
 		p_ctx->swapchains.clear();
 		p_ctx->surfaces.clear();
 		p_ctx->semaphores.clear();
+		p_ctx->commandAllocators.clear(); // This will automatically free all allocators from freeCommandAllocators as well.
 		p_ctx->commandLists.clear();
 
 		for (uint32 queue_index{0u}; queue_index < c_queueCount; ++queue_index)
@@ -1627,6 +1634,7 @@ namespace toaster::gpu
 		for (uint32 i{0u}; i < c_queueCount; ++i)
 			mtx_destroy(&p_ctx->queueMutexes[i]);
 		mtx_destroy(&p_ctx->undefinedTexturesMutex);
+		mtx_destroy(&p_ctx->freeCommandAllocatorMtx);
 
 		delete p_ctx;
 	}
@@ -1652,8 +1660,21 @@ namespace toaster::gpu
 		return get_tst_format(static_cast<VkFormat>(p_vk_format));
 	}
 
-	auto cmd_allocator_create(GPUContext *p_ctx, EQueueType p_queue_type) -> CommandAllocatorHandle
+	auto cmd_allocator_get_or_create(GPUContext *p_ctx, EQueueType p_queue_type) -> CommandAllocatorHandle
 	{
+		mtx_lock(&p_ctx->freeCommandAllocatorMtx);
+		auto &free_allocators{p_ctx->freeCommandAllocators};
+		if (!free_allocators.empty())
+		{
+			CommandAllocatorHandle cmd_allocator{free_allocators.back()};
+			free_allocators.pop_back();
+
+			mtx_unlock(&p_ctx->freeCommandAllocatorMtx);
+
+			return cmd_allocator;
+		}
+		mtx_unlock(&p_ctx->freeCommandAllocatorMtx);
+
 		VkCommandPoolCreateInfo command_pool_create_info{};
 		command_pool_create_info.sType            = STYPE(COMMAND_POOL_CREATE_INFO);
 		command_pool_create_info.pNext            = nullptr;
@@ -1668,11 +1689,23 @@ namespace toaster::gpu
 
 	auto cmd_allocator_destroy(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void
 	{
+		TST_ASSERT_MSG(p_ctx->commandAllocators.is_valid(p_cmd_allocator), "Attempted to call cmd_allocator_destroy on invalid command allocator: {}", p_cmd_allocator);
+
+		mtx_lock(&p_ctx->freeCommandAllocatorMtx);
+		p_ctx->freeCommandAllocators.push_back(p_cmd_allocator);
+		mtx_unlock(&p_ctx->freeCommandAllocatorMtx);
+	}
+
+	auto cmd_allocator_evict(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void
+	{
+		TST_ASSERT_MSG(p_ctx->commandAllocators.is_valid(p_cmd_allocator), "Attempted to call cmd_allocator_evict on invalid command allocator: {}", p_cmd_allocator);
+
 		p_ctx->commandAllocators.destroy(p_cmd_allocator);
 	}
 
 	auto cmd_allocator_reset(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void
 	{
+		TST_ASSERT_MSG(p_ctx->commandAllocators.is_valid(p_cmd_allocator), "Attempted to call cmd_allocator_reset on invalid command allocator: {}", p_cmd_allocator);
 		CommandAllocator &cmd_allocator{p_ctx->commandAllocators[p_cmd_allocator]};
 
 		vkResetCommandPool(p_ctx->logicalDevice, cmd_allocator.pool, 0u);

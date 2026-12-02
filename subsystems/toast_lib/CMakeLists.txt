@@ -1,5 +1,4 @@
 set(SRC
-		${CMAKE_CURRENT_SOURCE_DIR}/src/toast_assert.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/src/allocator.cpp
 )
 

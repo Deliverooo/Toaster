@@ -339,7 +339,7 @@ namespace toaster::gpu
 		for (uint32 i{0u}; i < ctx->maxAllocationCommandLists; ++i)
 		{
 			ctx->uploadTimeline[i]    = 0u;
-			ctx->commandAllocators[i] = cmd_allocator_create(p_gpu_ctx, EQueueType::eTransfer);
+			ctx->commandAllocators[i] = cmd_allocator_get_or_create(p_gpu_ctx, EQueueType::eTransfer);
 			cmd_list_allocate_n(p_gpu_ctx, ctx->commandAllocators[i], std::span<CommandListHandle>{&ctx->commandLists[i], 1ull}, false);
 		}
 

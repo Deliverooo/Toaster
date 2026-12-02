@@ -401,7 +401,7 @@ TST_OS_WINMAIN()
 		Vector<gpu::CommandListHandle>      command_lists(app.maxFramesInFlight);
 		for (uint32 i{0u}; i < app.maxFramesInFlight; ++i)
 		{
-			command_allocators[i] = gpu::cmd_allocator_create(app.gpuCtx, gpu::EQueueType::eGraphics);
+			command_allocators[i] = gpu::cmd_allocator_get_or_create(app.gpuCtx, gpu::EQueueType::eGraphics);
 			gpu::cmd_list_allocate_n(app.gpuCtx, command_allocators[i], std::span<gpu::CommandListHandle>{&command_lists[i], 1ull});
 		}
 		auto last_time{std::chrono::steady_clock::now()};

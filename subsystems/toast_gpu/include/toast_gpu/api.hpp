@@ -716,8 +716,17 @@ namespace toaster::gpu
 	#pragma region command allocator / command list
 
 	// Command allocators are meant to be per-thread; therefore, they are not internally synchronised.
-	auto TST_GPU_API cmd_allocator_create(GPUContext *p_ctx, EQueueType p_queue_type) -> CommandAllocatorHandle;
+	// Also, command allocators are internally pooled to reduce Vulkan driver overhead and improve reuse performance.
+	// This means that cmd_allocator_destroy doesn't call vkDestroyCommandPool,
+	// instead it returns the command allocator to a free list, which is used by cmd_allocator_create
+	auto TST_GPU_API cmd_allocator_get_or_create(GPUContext *p_ctx, EQueueType p_queue_type) -> CommandAllocatorHandle;
 	auto TST_GPU_API cmd_allocator_destroy(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void;
+
+	// As previously mentioned, cmd_allocator_destroy does not actually destroy the Vulkan command pool,
+	// so if you really want to make sure the command allocator and all of it's associated resources are gone from memory,
+	// you can call cmd_allocator_evict to call the pool destruction logic. Note: of course, all the allocators are "evicted" when gpu_ctx_destroy is called anyway.
+	// This may be useful, but I don't know...
+	auto TST_GPU_API cmd_allocator_evict(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void;
 
 	// Resets the command list. Check out this image for when it is appropriate to call this: https://docs.vulkan.org/spec/latest/_images/commandbuffer_lifecycle.svg
 	auto TST_GPU_API cmd_allocator_reset(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void;
@@ -728,6 +737,7 @@ namespace toaster::gpu
 
 	// Don't worry, this doesn't actually 'free' the command list. It just returns it to the allocator's free list, so when cmd_list_create is called, it is able to be returned
 	// instead of having to allocate a new one.
+	// This is only valid to call if the command list is not open and all submissions using it have completed.
 	auto TST_GPU_API cmd_list_free(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator, CommandListHandle p_cmd_list) -> void;
 
 	// Requires p_cmd_lists to either be all primary or all secondary, dictated by p_secondary
