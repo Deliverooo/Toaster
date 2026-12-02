@@ -406,17 +406,20 @@ TST_OS_WINMAIN()
 		}
 		auto last_time{std::chrono::steady_clock::now()};
 		gpu::swapchain_set_max_framerate(app.gpuCtx, app.window.swapchain, gpu::c_uncappedFramerate);
-		// vkSetLatencySleepModeNV
+
 		while (true)
 		{
 			gpu::swapchain_wait_for_framerate(app.gpuCtx, app.window.swapchain); // vkLatencySleepNV + vkWaitSemaphores
 			gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::eInputSample);
 
-			if (!window_process_messages(app.window)) // glfwPollEvents. returns !glfwWindowShouldClose(...);
+			if (!knl::window_process_messages(app.window)) // glfwPollEvents. returns !glfwWindowShouldClose(...);
 				break;
 
-			if (!window_check_for_resize(app.window))
+			if (!knl::window_check_for_resize(app.window))
+			{
+				// TST_LOG_WARN("Window is either an invalid size, or the swapchain failed to recreate. Skipping frame...");
 				continue;
+			}
 
 			gpu::poll_uploads(app.uploadCtx);
 			gpu::begin_frame(app.frameCtx, app.frameIndex);
@@ -430,13 +433,14 @@ TST_OS_WINMAIN()
 			gpu::cmd_allocator_reset(app.gpuCtx, command_allocators[app.frameIndex]);
 			gpu::cmd_list_open(app.gpuCtx, cmd);
 
-			if (!window_begin_frame(app.window, cmd)) // Attempts to acquire the image
+			if (!knl::window_begin_frame(app.window, cmd)) // Attempts to acquire the image
 			{
 				gpu::cmd_allocator_reset(app.gpuCtx, command_allocators[app.frameIndex]);
+				TST_LOG_WARN("Failed to acquire swapchain image. Skipping frame...");
 				continue;
 			}
 
-			if (!window_is_minimised(app.window))
+			if (!knl::window_is_minimised(app.window))
 			{
 				gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::eSimulationStart);
 				for (auto &layer: app.layers)
@@ -447,7 +451,7 @@ TST_OS_WINMAIN()
 				gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::eSimulationEnd);
 			}
 			gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::eRendersubmitStart);
-			if (!window_is_minimised(app.window))
+			if (!knl::window_is_minimised(app.window))
 			{
 				for (auto &layer: app.layers)
 				{
@@ -458,14 +462,18 @@ TST_OS_WINMAIN()
 
 			gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::eRendersubmitEnd);
 			gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::ePresentStart);
-			window_submit_and_present(app.window, app.frameCtx, cmd); // also updates the input states
+			knl::window_submit_and_present(app.window, app.frameCtx, cmd); // also updates the input states
 			gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::ePresentEnd);
 
 			app.frameIndex = (app.frameIndex + 1u) % app.maxFramesInFlight;
 		}
 		gpu::wait_queue_idle(app.gpuCtx, gpu::EQueueType::eGraphics); // Wait for the commands lists to finish before destroying the allocators
-		for (auto &alloc: command_allocators)
-			gpu::cmd_allocator_destroy(app.gpuCtx, alloc);
+
+		for (uint32 i{0u}; i < c_max_frames_in_flight; ++i)
+		{
+			gpu::cmd_list_free(app.gpuCtx, command_allocators[i], command_lists[i]);
+			gpu::cmd_allocator_destroy(app.gpuCtx, command_allocators[i]);
+		}
 		gpu::wait_idle(app.gpuCtx);
 		gpu::poll_uploads(app.uploadCtx);
 		for (const auto &layer: app.layers)

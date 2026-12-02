@@ -377,7 +377,10 @@ namespace toaster::gpu
 		p_ctx->aliveStateTrackers.clear(); // They are now all dead
 
 		for (uint32 i{0u}; i < p_ctx->maxAllocationCommandLists; ++i)
+		{
+			cmd_list_free(p_ctx->gpuCtx, p_ctx->commandAllocators[i], p_ctx->commandLists[i]);
 			cmd_allocator_destroy(p_ctx->gpuCtx, p_ctx->commandAllocators[i]);
+		}
 
 		for (auto &page: p_ctx->stagingPages | std::views::values)
 			destroyPage(p_ctx, page);

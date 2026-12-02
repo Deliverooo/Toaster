@@ -4,11 +4,9 @@
 #include <ranges>
 #include <threads.h>
 
+#include "toast_lib/core_basic.hpp"
 #include "toast_lib/freelist_allocator.hpp"
 #include "toast_lib/pool.hpp"
-#include "toast_lib/util_defines.h"
-#include "toast_lib/logging.hpp"
-#include "toast_lib/format.hpp"
 
 #include <volk.h>
 #include <vk_mem_alloc.h>
@@ -1715,17 +1713,17 @@ namespace toaster::gpu
 
 	auto cmd_allocator_reset(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void
 	{
-		TST_ASSERT_MSG(p_ctx->commandAllocators.is_valid(p_cmd_allocator), "Attempted to call cmd_allocator_reset on invalid command allocator: {}", p_cmd_allocator);
-		CommandAllocator &cmd_allocator{p_ctx->commandAllocators[p_cmd_allocator]};
+		CommandAllocator *cmd_allocator{p_ctx->commandAllocators.try_get(p_cmd_allocator)};
+		TST_ASSERT_MSG(cmd_allocator, "Attempted to cmd_allocator_reset cmd_allocator_destroy on invalid command allocator: {}", p_cmd_allocator);
 
-		vkResetCommandPool(p_ctx->logicalDevice, cmd_allocator.pool, 0u);
+		vkResetCommandPool(p_ctx->logicalDevice, cmd_allocator->pool, 0u);
 
 		#if TST_DEBUG
-		p_ctx->commandLists.for_each(cmd_allocator.allocatedPrimaryLists, [](CommandList &p_list, uint32) -> void
+		p_ctx->commandLists.for_each(cmd_allocator->allocatedPrimaryLists, [](CommandList &p_list, uint32) -> void
 		{
 			p_list.flags &= ~EInternalCommandListFlagBits::eOpen;
 		});
-		p_ctx->commandLists.for_each(cmd_allocator.allocatedSecondaryLists, [](CommandList &p_list, uint32) -> void
+		p_ctx->commandLists.for_each(cmd_allocator->allocatedSecondaryLists, [](CommandList &p_list, uint32) -> void
 		{
 			p_list.flags &= ~EInternalCommandListFlagBits::eOpen;
 		});
@@ -4049,7 +4047,11 @@ namespace toaster::gpu
 
 	auto swapchain_resize(GPUContext *p_ctx, SwapchainHandle p_swapchain, math::UInt2 p_extent) -> bool
 	{
-		vkDeviceWaitIdle(p_ctx->logicalDevice);
+		if (vkDeviceWaitIdle(p_ctx->logicalDevice) != VK_SUCCESS)
+		{
+			TST_LOG_ERROR("Failed to wait idle on device");
+			return false;
+		}
 
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
 
@@ -4091,6 +4093,8 @@ namespace toaster::gpu
 	auto swapchain_wait_for_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void
 	{
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
+		if (!swapchain.swapchain)
+			return;
 
 		const uint64 frame_id{swapchain.frameIds[swapchain.frameIndex]};
 		if (frame_id > 0ull)
@@ -4116,6 +4120,8 @@ namespace toaster::gpu
 	auto swapchain_set_frame_marker(GPUContext *p_ctx, SwapchainHandle p_swapchain, EFrameMarker p_marker) -> void
 	{
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
+		if (!swapchain.swapchain)
+			return;
 
 		VkSetLatencyMarkerInfoNV latency_marker{};
 		latency_marker.sType     = STYPE(SET_LATENCY_MARKER_INFO_NV);

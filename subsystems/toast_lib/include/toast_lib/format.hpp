@@ -51,6 +51,6 @@ struct fmt::formatter<toaster::Handle<Type> >
 
 	auto format(toaster::Handle<Type> p_handle, format_context &p_ctx) const
 	{
-		return fmt::format_to(p_ctx.out(), "[{:016x} | {:016x}]", p_handle.getId(), p_handle.getMagic());
+		return fmt::format_to(p_ctx.out(), "[{:#x} | {:#x}]", p_handle.getId(), p_handle.getMagic());
 	}
 };

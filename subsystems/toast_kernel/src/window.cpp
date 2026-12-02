@@ -211,7 +211,7 @@ namespace toaster::knl
 
 	auto window_check_for_resize(Window &p_window) -> bool
 	{
-		if (!(p_window.cbData.stateFlags & EWindowStateFlagBits::eResized))
+		if (!window_is_resized(p_window))
 			return true;
 
 		if (window_is_invalid_size(p_window))
@@ -242,8 +242,10 @@ namespace toaster::knl
 
 		if (!p_window.currentTexture)
 		{
-			const math::UInt2 current_size{window_get_size(p_window)};
+			if (window_is_invalid_size(p_window))
+				return false;
 
+			const math::UInt2 current_size{window_get_size(p_window)};
 			gpu::swapchain_resize(p_window.gpuCtx, p_window.swapchain, current_size);
 
 			WindowResizeEvent event{current_size};
