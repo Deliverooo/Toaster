@@ -181,7 +181,8 @@ namespace toaster::knl
 		DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_preference, sizeof(uint32));
 
 		p_out_window.surface   = gpu::surface_create(p_out_window.gpuCtx, hwnd);
-		p_out_window.swapchain = gpu::swapchain_create(p_out_window.gpuCtx, p_out_window.surface, {p_out_window.cbData.width, p_out_window.cbData.height});
+		p_out_window.swapchain = gpu::swapchain_create(p_out_window.gpuCtx, p_out_window.surface, {p_out_window.cbData.width, p_out_window.cbData.height}, 3u,
+													   gpu::c_uncappedFramerate);
 
 		if (p_desc.startMaximized)
 			window_maximise(p_out_window);
@@ -325,6 +326,11 @@ namespace toaster::knl
 	{
 		if (window_is_fullscreen(p_window))
 			glfwSetWindowMonitor(p_window.window, nullptr, 0, 0, static_cast<int32>(p_window.cbData.width), static_cast<int32>(p_window.cbData.height), 0);
+	}
+
+	auto window_set_max_framerate(Window &p_window, uint32 p_max_framerate) -> void
+	{
+		gpu::swapchain_set_max_framerate(p_window.gpuCtx, p_window.swapchain, p_max_framerate);
 	}
 
 	auto window_is_invalid_size(const Window &p_window) -> bool

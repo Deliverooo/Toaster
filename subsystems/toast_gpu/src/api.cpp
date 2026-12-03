@@ -123,19 +123,19 @@ namespace toaster::gpu
 	{
 		Vector<TextureHandle> attachments;
 		Vector<VkSemaphore>   imageAvailableSemaphores; // The max number of concurrent gpu swapchain workloads
-		Vector<uint64>        frameIds;                 // The max number of concurrent gpu swapchain workloads
 		Vector<VkSemaphore>   renderFinishedSemaphores; // PSI
 
 		VkSwapchainKHR swapchain{nullptr};
 		SurfaceHandle  surface{nullptr};
 
 		VkSemaphore latencySemaphore{nullptr};
-		uint64      frameCounter{0ull};
+		uint64      sleepSignalValue{0ull};
+		uint64      nextPresentId{1ull};
+		uint32      maxFramerate{c_uncappedFramerate};
 
 		math::UInt2 extent{0u, 0u};
 
 		uint32 acquisitonIndex{0u}; // This can be different from the frame index. But 99% of the time it will be the same
-		uint32 frameIndex{0u};      // This can be different from the frame index. But 99% of the time it will be the same
 		uint32 imageIndex{0u};
 
 		VkSurfaceFormatKHR surfaceFormat{};
@@ -1471,13 +1471,10 @@ namespace toaster::gpu
 				ctx->commandLists.for_each(p_data->allocatedPrimaryLists, [](const CommandList &p_cmd, uint32) -> void
 				{
 					TST_ASSERT_MSG(!(p_cmd.flags & EInternalCommandListFlagBits::eOpen), "Attempted to destroy command allocator with open command lists");
-				});
-				ctx->commandLists.for_each(p_data->allocatedSecondaryLists, [](const CommandList &p_cmd, uint32) -> void
+				}); ctx->commandLists.for_each(p_data->allocatedSecondaryLists, [](const CommandList &p_cmd, uint32) -> void
 				{
 					TST_ASSERT_MSG(!(p_cmd.flags & EInternalCommandListFlagBits::eOpen), "Attempted to destroy command allocator with open command lists");
-				});
-				ctx->commandLists.destroy_n(p_data->allocatedPrimaryLists);
-				ctx->commandLists.destroy_n(p_data->allocatedSecondaryLists);
+				}); ctx->commandLists.destroy_n(p_data->allocatedPrimaryLists); ctx->commandLists.destroy_n(p_data->allocatedSecondaryLists);
 				#endif
 
 				ctx->commandLists.destroy_n(p_data->freePrimaryLists);
@@ -1583,7 +1580,6 @@ namespace toaster::gpu
 
 				p_data->attachments.clear();
 				p_data->imageAvailableSemaphores.clear();
-				p_data->frameIds.clear();
 				p_data->swapchain        = nullptr;
 				p_data->latencySemaphore = nullptr;
 			});
@@ -1722,8 +1718,7 @@ namespace toaster::gpu
 		p_ctx->commandLists.for_each(cmd_allocator->allocatedPrimaryLists, [](CommandList &p_list, uint32) -> void
 		{
 			p_list.flags &= ~EInternalCommandListFlagBits::eOpen;
-		});
-		p_ctx->commandLists.for_each(cmd_allocator->allocatedSecondaryLists, [](CommandList &p_list, uint32) -> void
+		}); p_ctx->commandLists.for_each(cmd_allocator->allocatedSecondaryLists, [](CommandList &p_list, uint32) -> void
 		{
 			p_list.flags &= ~EInternalCommandListFlagBits::eOpen;
 		});
@@ -1784,8 +1779,9 @@ namespace toaster::gpu
 			return CommandList{command_buffers[p_index], p_secondary ? EInternalCommandListFlagBits::eSecondary : EInternalCommandListFlagBits{0u}};
 		});
 		#if TST_DEBUG
-		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
-		allocated_lists.insert(allocated_lists.end(), remaining_lists.begin(), remaining_lists.end());
+		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists}; allocated_lists.insert(allocated_lists.end(),
+																																				 remaining_lists.begin(),
+																																				 remaining_lists.end());
 		#endif
 	}
 
@@ -1800,8 +1796,7 @@ namespace toaster::gpu
 
 		#if TST_DEBUG
 		// Remove the command list from the allocated lists
-		auto &allocated_lists{secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
-		std::erase(allocated_lists, p_cmd_list);
+		auto &allocated_lists{secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists}; std::erase(allocated_lists, p_cmd_list);
 		#endif
 
 		// Add the command list to the free lists
@@ -1822,8 +1817,7 @@ namespace toaster::gpu
 
 		#if TST_DEBUG
 		// Remove the command lists from the allocated lists
-		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists};
-		for (const CommandListHandle cmd: p_cmd_lists)
+		auto &allocated_lists{p_secondary ? cmd_allocator.allocatedSecondaryLists : cmd_allocator.allocatedPrimaryLists}; for (const CommandListHandle cmd: p_cmd_lists)
 			std::erase(allocated_lists, cmd);
 		#endif
 
@@ -1837,8 +1831,7 @@ namespace toaster::gpu
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 
 		#if TST_DEBUG
-		TST_ASSERT_MSG(!(cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list is already open");
-		cmd.flags |= EInternalCommandListFlagBits::eOpen;
+		TST_ASSERT_MSG(!(cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list is already open"); cmd.flags |= EInternalCommandListFlagBits::eOpen;
 		#endif
 
 		VkCommandBufferInheritanceDescriptorHeapInfoEXT descriptor_heap_inheritance_info{};
@@ -1902,8 +1895,7 @@ namespace toaster::gpu
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 
 		#if TST_DEBUG
-		TST_ASSERT_MSG((cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list must be open to close it");
-		cmd.flags &= ~EInternalCommandListFlagBits::eOpen;
+		TST_ASSERT_MSG((cmd.flags & EInternalCommandListFlagBits::eOpen), "Command list must be open to close it"); cmd.flags &= ~EInternalCommandListFlagBits::eOpen;
 		#endif
 		vkEndCommandBuffer(cmd.cmd);
 	}
@@ -3937,6 +3929,19 @@ namespace toaster::gpu
 			return false;
 		}
 
+		VkLatencySleepModeInfoNV sleep_mode_info{};
+		sleep_mode_info.sType           = STYPE(LATENCY_SLEEP_MODE_INFO_NV);
+		sleep_mode_info.pNext           = nullptr;
+		sleep_mode_info.lowLatencyMode  = true;
+		sleep_mode_info.lowLatencyBoost = true;
+
+		if (p_swapchain.maxFramerate == c_uncappedFramerate)
+			sleep_mode_info.minimumIntervalUs = 0u;
+		else
+			sleep_mode_info.minimumIntervalUs = static_cast<uint32>(1'000'000.0 / static_cast<float64>(p_swapchain.maxFramerate));
+
+		TST_GPU_VK_CHECK_RESULT_MSG(vkSetLatencySleepModeNV(p_ctx->logicalDevice, p_swapchain.swapchain, &sleep_mode_info), "Failed to set latency sleep mode!");
+
 		p_swapchain.extent = {swapchain_extent.width, swapchain_extent.height};
 
 		TextureDesc attachment_desc{};
@@ -4014,9 +4019,11 @@ namespace toaster::gpu
 		p_swapchain.renderFinishedSemaphores.clear();
 	}
 
-	auto swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent, uint32 p_target_min_image_count) -> SwapchainHandle
+	auto swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent, uint32 p_target_min_image_count,
+						  uint32      p_max_framerate) -> SwapchainHandle
 	{
 		Swapchain swapchain{};
+		swapchain.maxFramerate        = p_max_framerate;
 		swapchain.surface             = p_surface;
 		swapchain.extent              = p_initial_extent;
 		swapchain.targetMinImageCount = p_target_min_image_count;
@@ -4035,12 +4042,11 @@ namespace toaster::gpu
 									"Failed to create swapchain's latency timeline semaphore");
 
 		swapchain.imageAvailableSemaphores.resize(p_ctx->maxConcurrentSwapchainWorkloads);
-		swapchain.frameIds.resize(p_ctx->maxConcurrentSwapchainWorkloads);
 		static constexpr VkSemaphoreCreateInfo c_semaphore_create_info{STYPE(SEMAPHORE_CREATE_INFO), nullptr, 0u};
 		for (auto &semaphore: swapchain.imageAvailableSemaphores)
 			vkCreateSemaphore(p_ctx->logicalDevice, &c_semaphore_create_info, &p_ctx->allocatorCallbacks, &semaphore);
 
-		create_swapchain_objects(p_ctx, swapchain, p_initial_extent);
+		TST_PERMA_ASSERT_MSG(create_swapchain_objects(p_ctx, swapchain, p_initial_extent), "Failed to initially create swapchain");
 
 		return p_ctx->swapchains.emplace(std::move(swapchain));
 	}
@@ -4072,22 +4078,26 @@ namespace toaster::gpu
 		p_ctx->swapchains.destroy(p_swapchain);
 	}
 
-	auto swapchain_set_max_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain, uint32 p_framerate) -> void
+	auto swapchain_set_max_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain, uint32 p_max_framerate) -> void
 	{
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
+		swapchain.maxFramerate = p_max_framerate;
 
-		VkLatencySleepModeInfoNV sleep_mode_info{};
-		sleep_mode_info.sType           = STYPE(LATENCY_SLEEP_MODE_INFO_NV);
-		sleep_mode_info.pNext           = nullptr;
-		sleep_mode_info.lowLatencyMode  = true;
-		sleep_mode_info.lowLatencyBoost = true;
+		if (swapchain.swapchain)
+		{
+			VkLatencySleepModeInfoNV sleep_mode_info{};
+			sleep_mode_info.sType           = STYPE(LATENCY_SLEEP_MODE_INFO_NV);
+			sleep_mode_info.pNext           = nullptr;
+			sleep_mode_info.lowLatencyMode  = true;
+			sleep_mode_info.lowLatencyBoost = true;
 
-		if (p_framerate == c_uncappedFramerate)
-			sleep_mode_info.minimumIntervalUs = 0u;
-		else
-			sleep_mode_info.minimumIntervalUs = static_cast<uint32>(1'000'000.0 / static_cast<float64>(p_framerate));
+			if (swapchain.maxFramerate == c_uncappedFramerate)
+				sleep_mode_info.minimumIntervalUs = 0u;
+			else
+				sleep_mode_info.minimumIntervalUs = static_cast<uint32>(1'000'000.0 / static_cast<float64>(swapchain.maxFramerate));
 
-		TST_GPU_VK_CHECK_RESULT_MSG(vkSetLatencySleepModeNV(p_ctx->logicalDevice, swapchain.swapchain, &sleep_mode_info), "Failed to set latency sleep mode!");
+			TST_GPU_VK_CHECK_RESULT_MSG(vkSetLatencySleepModeNV(p_ctx->logicalDevice, swapchain.swapchain, &sleep_mode_info), "Failed to set latency sleep mode!");
+		}
 	}
 
 	auto swapchain_wait_for_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void
@@ -4096,25 +4106,23 @@ namespace toaster::gpu
 		if (!swapchain.swapchain)
 			return;
 
-		const uint64 frame_id{swapchain.frameIds[swapchain.frameIndex]};
-		if (frame_id > 0ull)
-		{
-			VkLatencySleepInfoNV sleep_info{};
-			sleep_info.sType           = STYPE(LATENCY_SLEEP_INFO_NV);
-			sleep_info.pNext           = nullptr;
-			sleep_info.value           = frame_id;
-			sleep_info.signalSemaphore = swapchain.latencySemaphore;
-			TST_GPU_VK_CHECK_RESULT_MSG_DEBUG(vkLatencySleepNV(p_ctx->logicalDevice, swapchain.swapchain, &sleep_info), "Failed to latency sleep!");
+		++swapchain.sleepSignalValue;
 
-			VkSemaphoreWaitInfo wait_info{};
-			wait_info.sType          = STYPE(SEMAPHORE_WAIT_INFO);
-			wait_info.pNext          = nullptr;
-			wait_info.semaphoreCount = 1u;
-			wait_info.pSemaphores    = &swapchain.latencySemaphore;
-			wait_info.pValues        = &frame_id;
-			wait_info.flags          = 0u;
-			TST_GPU_VK_CHECK_RESULT_MSG(vkWaitSemaphores(p_ctx->logicalDevice, &wait_info, UINT32_MAX), "Failed to wait on swapchain latency semaphore");
-		}
+		VkLatencySleepInfoNV sleep_info{};
+		sleep_info.sType           = STYPE(LATENCY_SLEEP_INFO_NV);
+		sleep_info.pNext           = nullptr;
+		sleep_info.value           = swapchain.sleepSignalValue;
+		sleep_info.signalSemaphore = swapchain.latencySemaphore;
+		TST_GPU_VK_CHECK_RESULT_MSG_DEBUG(vkLatencySleepNV(p_ctx->logicalDevice, swapchain.swapchain, &sleep_info), "Failed to latency sleep!");
+
+		VkSemaphoreWaitInfo wait_info{};
+		wait_info.sType          = STYPE(SEMAPHORE_WAIT_INFO);
+		wait_info.pNext          = nullptr;
+		wait_info.semaphoreCount = 1u;
+		wait_info.pSemaphores    = &swapchain.latencySemaphore;
+		wait_info.pValues        = &swapchain.sleepSignalValue;
+		wait_info.flags          = 0u;
+		TST_GPU_VK_CHECK_RESULT_MSG(vkWaitSemaphores(p_ctx->logicalDevice, &wait_info, UINT32_MAX), "Failed to wait on swapchain latency semaphore");
 	}
 
 	auto swapchain_set_frame_marker(GPUContext *p_ctx, SwapchainHandle p_swapchain, EFrameMarker p_marker) -> void
@@ -4126,7 +4134,7 @@ namespace toaster::gpu
 		VkSetLatencyMarkerInfoNV latency_marker{};
 		latency_marker.sType     = STYPE(SET_LATENCY_MARKER_INFO_NV);
 		latency_marker.pNext     = nullptr;
-		latency_marker.presentID = swapchain.frameIds[swapchain.frameIndex];
+		latency_marker.presentID = swapchain.nextPresentId;
 		latency_marker.marker    = get_vk_nv_latency_marker(p_marker);
 
 		vkSetLatencyMarkerNV(p_ctx->logicalDevice, swapchain.swapchain, &latency_marker);
@@ -4288,7 +4296,7 @@ namespace toaster::gpu
 		VkLatencySubmissionPresentIdNV present_id_info_nv{};
 		present_id_info_nv.sType     = STYPE(LATENCY_SUBMISSION_PRESENT_ID_NV);
 		present_id_info_nv.pNext     = nullptr;
-		present_id_info_nv.presentID = swapchain.frameIds[swapchain.frameIndex];
+		present_id_info_nv.presentID = swapchain.nextPresentId;
 
 		VkPresentInfoKHR present_info{};
 		present_info.sType              = STYPE(PRESENT_INFO_KHR);
@@ -4302,9 +4310,7 @@ namespace toaster::gpu
 
 		const VkResult result{vkQueuePresentKHR(p_ctx->queues[static_cast<uint32>(EQueueType::eGraphics)], &present_info)};
 
-		++swapchain.frameCounter;
-		swapchain.frameIds[swapchain.frameIndex] = swapchain.frameCounter;
-		swapchain.frameIndex                     = (swapchain.frameIndex + 1u) % p_ctx->maxConcurrentSwapchainWorkloads;
+		++swapchain.nextPresentId;
 
 		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
 			return false;

@@ -985,12 +985,13 @@ namespace toaster::gpu
 
 	#pragma region swapchain
 
-	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent,
-													uint32      p_target_min_image_count = 3u) -> SwapchainHandle;
+	constexpr uint32 c_uncappedFramerate{UINT32_MAX};
+
+	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent, uint32 p_target_min_image_count = 3u,
+													uint32      p_max_framerate = c_uncappedFramerate) -> SwapchainHandle;
 	auto TST_GPU_API swapchain_destroy(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void;
 
-	constexpr uint32 c_uncappedFramerate{UINT32_MAX};
-	auto TST_GPU_API swapchain_set_max_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain, uint32 p_framerate = c_uncappedFramerate) -> void;
+	auto TST_GPU_API swapchain_set_max_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain, uint32 p_max_framerate) -> void;
 	auto TST_GPU_API swapchain_wait_for_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void;
 	auto TST_GPU_API swapchain_set_frame_marker(GPUContext *p_ctx, SwapchainHandle p_swapchain, EFrameMarker p_marker) -> void;
 

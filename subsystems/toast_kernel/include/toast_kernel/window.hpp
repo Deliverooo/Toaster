@@ -16,13 +16,11 @@ namespace toaster::knl
 	{
 		math::UInt2 size;
 		CString     title;
+		uint32      maxFramerate{UINT32_MAX}; // Uncapped
 		bool        startMaximized;
 	};
 
-	enum class EWindowStateFlagBits : uint8
-	{
-		eResized = TST_BIT(0u), eMinimised = TST_BIT(1u), eMaximised = TST_BIT(2u)
-	};
+	enum class EWindowStateFlagBits : uint8 { eResized = TST_BIT(0u), eMinimised = TST_BIT(1u), eMaximised = TST_BIT(2u) };
 
 	TST_SPECIALISE_FLAGS(EWindowStateFlagBits, EWindowStateFlags);
 
@@ -83,6 +81,8 @@ namespace toaster::knl
 	auto TST_KERNEL_API window_restore(Window &p_window) -> void;
 	auto TST_KERNEL_API window_set_fullscreen(Window &p_window) -> void;
 	auto TST_KERNEL_API window_set_windowed(Window &p_window) -> void;
+
+	auto TST_KERNEL_API window_set_max_framerate(Window &p_window, uint32 p_max_framerate) -> void;
 
 	auto TST_KERNEL_API window_is_invalid_size(const Window &p_window) -> bool;
 	auto TST_KERNEL_API window_get_size(const Window &p_window) -> math::UInt2;
