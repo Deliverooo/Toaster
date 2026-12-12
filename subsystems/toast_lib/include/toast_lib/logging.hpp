@@ -4,6 +4,8 @@
 #include <fmt/color.h>
 #include <fmt/ranges.h>
 
+#include "system_types.h"
+
 namespace toaster::log
 {
 	enum class ELogStyle :uint8
@@ -52,7 +54,7 @@ namespace toaster::log
 	TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, info, Info)\
 	TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, warn, Warn)\
 	TST_DECLARE_LOG_FN(__logger_namespace, __logger_name, error, Error)\
-	namespace __logger_namespace { constexpr auto new_line() -> void { fmt::println(""); } }
+	namespace __logger_namespace { auto new_line() -> void { fmt::println(""); } }
 
 	TST_DECLARE_LOG_FUNCTIONS(, Toaster)
 }

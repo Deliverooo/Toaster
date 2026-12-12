@@ -18,7 +18,6 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" CACHE STRING "" FORCE)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" CACHE STRING "" FORCE)
 
-
 # Project definition
 project(Toaster LANGUAGES C CXX)
 
@@ -42,7 +41,7 @@ endif ()
 set(CMAKE_CXX_FLAGS ${CXX_FLAGS})
 
 option(TOASTER_INSTALL "Generate install targets for toaster" ON)
-option(TOASTER_USE_RPMALLOC "Use rpmalloc for memory allocations" OFF)
+option(TOASTER_USE_RPMALLOC "Use rpmalloc for memory allocations" OFF) # This may not work with external libraries yet
 option(TOASTER_BUILD_TEST "Build the Toaster test (Requires the Vulkan SDK for glslangValidator shader compilation)" ON)
 option(TST_BUILD_SHARED_LIBS "Compile ToastGPU, ToastRender and ToastKernel as shared libraries" OFF)
 

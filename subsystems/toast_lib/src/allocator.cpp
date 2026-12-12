@@ -1,4 +1,4 @@
-#ifdef TST_USE_RPMALLOC
+#ifdef TOASTER_USE_RPMALLOC
 /* rpnew.h  -  Memory allocator  -  2017 Mattias Jansson
  *
  * SPDX-FileCopyrightText: 2017 Mattias Jansson

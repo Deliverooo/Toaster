@@ -19,6 +19,7 @@ namespace toaster::gpu
 	auto TST_GPU_API frame_ctx_destroy(FrameContext *p_ctx) -> void;
 
 	auto TST_GPU_API frame_ctx_get_max_frames_in_flight(FrameContext *p_ctx) -> uint32; // You should be tracking this yourself, but here.
+	auto TST_GPU_API frame_ctx_get_frame_index(FrameContext *p_ctx) -> uint32;
 
 	// Waits on timeline semaphores and resets previous command lists
 	auto TST_GPU_API begin_frame(FrameContext *p_ctx, uint32 p_frame_index) -> void;
@@ -27,6 +28,8 @@ namespace toaster::gpu
 	// Returns true if successful, false if the present operation was unsuccessful. Recreate if false
 	// Prefer over the standard on from <api.hpp> because this has automatic timeline semaphore tracking
 	auto TST_GPU_API submit_and_present(FrameContext *p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_command_list) -> bool;
+	auto TST_GPU_API submit_and_present(FrameContext *                           p_ctx, InitialiserList<const SwapchainHandle> p_swapchains,
+										InitialiserList<const CommandListHandle> p_command_lists) -> bool;
 
 	auto TST_GPU_API submit(FrameContext *p_ctx, InitialiserList<const CommandListHandle> p_cmd_lists) -> void;
 

@@ -351,7 +351,7 @@ TST_OS_WINMAIN()
 			gpu::cmd_bind_sampler_heap(gpu_ctx, p_cmd, sampler_heap);
 
 			gpu::RenderingInfo rendering_info{};
-			rendering_info.renderArea                 = knl::window_get_size(p_app.window);
+			rendering_info.renderArea                 = knl::window_get_rendering_area_size(p_app.window);
 			rendering_info.useSecondaryCommandBuffers = false;
 			gpu::RenderingAttachmentInfo &colour_attachment{rendering_info.colourAttachments.emplace_back()};
 			colour_attachment.clearValue   = gpu::ClearColourValue{1.0f, 0.0f, 1.0f, 1.0f};
@@ -406,38 +406,37 @@ TST_OS_WINMAIN()
 		}
 		auto last_time{std::chrono::steady_clock::now()};
 
+		knl::window_set_max_framerate(app.window, gpu::c_uncappedFramerate);
+
 		while (true)
 		{
 			gpu::swapchain_wait_for_framerate(app.gpuCtx, app.window.swapchain); // vkLatencySleepNV + vkWaitSemaphores
-			// gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::eInputSample);
+			gpu::swapchain_set_frame_marker(app.gpuCtx, app.window.swapchain, gpu::EFrameMarker::eInputSample);
 
 			if (!knl::window_process_messages(app.window)) // glfwPollEvents. returns !glfwWindowShouldClose(...);
 				break;
 
 			if (!knl::window_check_for_resize(app.window))
-			{
-				// TST_LOG_WARN("Window is either an invalid size, or the swapchain failed to recreate. Skipping frame...");
 				continue;
-			}
 
 			gpu::poll_uploads(app.uploadCtx);
 			gpu::begin_frame(app.frameCtx, app.frameIndex);
-
 			auto                           current_time{std::chrono::steady_clock::now()};
 			std::chrono::duration<float32> elapsed{current_time - last_time};
 			app.deltaTime = elapsed.count();
 			last_time     = current_time;
 
+			if (!knl::window_begin_frame(app.window)) // Attempts to acquire the image
+			{
+				TST_LOG_WARN("Failed to acquire swapchain image. Skipping frame...");
+				continue;
+			}
+
 			gpu::CommandListHandle &cmd{command_lists[app.frameIndex]};
 			gpu::cmd_allocator_reset(app.gpuCtx, command_allocators[app.frameIndex]);
 			gpu::cmd_list_open(app.gpuCtx, cmd);
 
-			if (!knl::window_begin_frame(app.window, cmd)) // Attempts to acquire the image
-			{
-				gpu::cmd_allocator_reset(app.gpuCtx, command_allocators[app.frameIndex]);
-				TST_LOG_WARN("Failed to acquire swapchain image. Skipping frame...");
-				continue;
-			}
+			gpu::swapchain_insert_pre_render_resource_barrier(app.gpuCtx, cmd, app.window.currentTexture);
 
 			if (!knl::window_is_minimised(app.window))
 			{

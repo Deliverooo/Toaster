@@ -11,6 +11,13 @@
 #include <volk.h>
 #include <vk_mem_alloc.h>
 
+#if 0
+#include <tracy/Tracy.hpp>
+#define TST_PROFILE_SCP_N(__name) ZoneScopedN(__name)
+#else
+#define TST_PROFILE_SCP_N(__name)
+#endif
+
 namespace toaster::gpu
 {
 	struct ResourceDescriptorHeap
@@ -142,6 +149,8 @@ namespace toaster::gpu
 		uint32             targetMinImageCount{3u};
 		uint32             minImageCount{0u};
 		VkPresentModeKHR   presentMode{VK_PRESENT_MODE_FIFO_KHR};
+		bool               lowLatencyEnable{true};
+		EPresentMode       targetPresentMode{EPresentMode::eMailbox};
 	};
 
 	struct Shader
@@ -198,7 +207,7 @@ namespace toaster::gpu
 		bool hasDedicatedTransferQueue{false};
 	};
 
-	auto to_string(VkDebugUtilsMessageTypeFlagsEXT p_message_type) -> String
+	auto to_string(VkDebugUtilsMessageTypeFlagsEXT p_message_type) -> CString
 	{
 		switch (p_message_type)
 		{
@@ -923,6 +932,7 @@ namespace toaster::gpu
 		TST_GPU_FLAG_COMBINE(ETextureUsageFlagBits::eColourAttachment, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 		TST_GPU_FLAG_COMBINE(ETextureUsageFlagBits::eDepthStencilAttachment, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
 		TST_GPU_FLAG_COMBINE(ETextureUsageFlagBits::eTransient, VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+		TST_GPU_FLAG_COMBINE(ETextureUsageFlagBits::eHostTransfer, VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
 
 		return out_flags;
 	}
@@ -1140,7 +1150,7 @@ namespace toaster::gpu
 			VK_KHR_MAINTENANCE_9_EXTENSION_NAME,
 			VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME,
 			VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME,
-			VK_EXT_MEMORY_BUDGET_EXTENSION_NAME
+			VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
 		};
 		if (p_desc.usingSwapchain)
 		{
@@ -1351,6 +1361,7 @@ namespace toaster::gpu
 			vulkan_14_features.sType          = STYPE(PHYSICAL_DEVICE_VULKAN_1_4_FEATURES);
 			vulkan_14_features.pNext          = &vulkan_13_features;
 			vulkan_14_features.indexTypeUint8 = true; // Allows index buffers to use 8-bit unsigned integers. used in meshlet triangle buffers
+			vulkan_14_features.hostImageCopy  = true;
 
 			VkPhysicalDeviceFeatures2 features_2{};
 			features_2.sType = STYPE(PHYSICAL_DEVICE_FEATURES_2);
@@ -1543,7 +1554,7 @@ namespace toaster::gpu
 				if (p_data->imageView)
 					vkDestroyImageView(ctx->logicalDevice, p_data->imageView, &ctx->allocatorCallbacks);
 
-				if (!(p_data->flags & EInternalTextureFlagBits::eSwapchainImage))
+				if (!(p_data->flags & EInternalTextureFlagBits::eSwapchainImage) && p_data->image && p_data->allocation)
 					vmaDestroyImage(ctx->allocator, p_data->image, p_data->allocation);
 
 				p_data->image      = nullptr;
@@ -1652,6 +1663,11 @@ namespace toaster::gpu
 	auto format_from_vk_format(uint32 p_vk_format) -> EFormat
 	{
 		return get_tst_format(static_cast<VkFormat>(p_vk_format));
+	}
+
+	auto vk_format_from_format(EFormat p_format) -> uint32
+	{
+		return static_cast<uint32>(get_vk_format(p_format));
 	}
 
 	auto cmd_allocator_get_or_create(GPUContext *p_ctx, EQueueType p_queue_type) -> CommandAllocatorHandle
@@ -2156,6 +2172,57 @@ namespace toaster::gpu
 		vkCmdCopyBufferToImage2(cmd.cmd, &copy_buffer_to_image_info);
 	}
 
+	auto cmd_copy_texture_to_buffer(GPUContext *p_ctx, CommandListHandle p_cmd_list, TextureHandle p_src_texture, BufferHandle p_dst_buffer,
+									InitialiserList<const BufferTextureCopyRegion> p_copy_regions) -> void
+	{
+		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
+
+		Texture &src_texture{p_ctx->textures[p_src_texture]};
+		Buffer & dst_buffer{p_ctx->buffers[p_dst_buffer]};
+
+		const TextureDesc &texture_desc{src_texture.desc};
+		TST_ASSERT_MSG(texture_desc.usage & ETextureUsageFlagBits::eTransferDst, "Texture was not created with the usage of transfer dst");
+
+		const VkImageAspectFlags aspect_mask{get_vk_image_aspect_mask(texture_desc.format)};
+
+		Vector<VkBufferImageCopy2> copy_regions(p_copy_regions.size());
+		for (auto &&[i, copy_region]: std::views::enumerate(copy_regions))
+		{
+			const auto &src_region{p_copy_regions[static_cast<uint32>(i)]};
+
+			// Use the actual extent if the region's extent is 0
+			const VkExtent3D image_extent{
+				src_region.textureExtent.x == 0u ? texture_desc.extent.x : src_region.textureExtent.x,
+				src_region.textureExtent.y == 0u ? texture_desc.extent.y : src_region.textureExtent.y,
+				src_region.textureExtent.z == 0u ? texture_desc.extent.z : src_region.textureExtent.z
+			};
+
+			copy_region.sType             = STYPE(BUFFER_IMAGE_COPY_2);
+			copy_region.pNext             = nullptr;
+			copy_region.bufferOffset      = src_region.bufferOffset;
+			copy_region.bufferRowLength   = 0u;
+			copy_region.bufferImageHeight = 0u;
+			copy_region.imageOffset       = VkOffset3D{src_region.textureOffset.x, src_region.textureOffset.y, src_region.textureOffset.z};
+			copy_region.imageExtent       = image_extent;
+			VkImageSubresourceLayers &image_subresource{copy_region.imageSubresource};
+			image_subresource.aspectMask     = aspect_mask;
+			image_subresource.mipLevel       = src_region.textureSubresource.mipLevel;
+			image_subresource.baseArrayLayer = src_region.textureSubresource.baseLayer;
+			image_subresource.layerCount     = src_region.textureSubresource.layerCount;
+		}
+
+		VkCopyImageToBufferInfo2 copy_image_to_buffer_info{};
+		copy_image_to_buffer_info.sType          = STYPE(COPY_IMAGE_TO_BUFFER_INFO_2);
+		copy_image_to_buffer_info.pNext          = nullptr;
+		copy_image_to_buffer_info.srcImage       = src_texture.image;
+		copy_image_to_buffer_info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+		copy_image_to_buffer_info.dstBuffer      = dst_buffer.buffer;
+		copy_image_to_buffer_info.regionCount    = static_cast<uint32>(copy_regions.size());
+		copy_image_to_buffer_info.pRegions       = copy_regions.data();
+
+		vkCmdCopyImageToBuffer2(cmd.cmd, &copy_image_to_buffer_info);
+	}
+
 	auto cmd_fill_buffer(GPUContext *p_ctx, CommandListHandle p_cmd_list, BufferHandle p_buffer, uint64 p_dst_offset, uint64 p_size, uint32 p_data) -> void
 	{
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
@@ -2251,6 +2318,8 @@ namespace toaster::gpu
 		int32 mip_height{static_cast<int32>(dst_texture->desc.extent.y)};
 
 		const VkImageAspectFlags image_aspect{get_vk_image_aspect_mask(dst_texture->desc.format)};
+
+		// TODO: Cubemap mipmap generation
 
 		VkImageMemoryBarrier2 memory_barrier{};
 		memory_barrier.sType                           = STYPE(IMAGE_MEMORY_BARRIER_2);
@@ -3825,6 +3894,52 @@ namespace toaster::gpu
 		return texture->desc;
 	}
 
+	auto texture_copy_to_memory(GPUContext *p_ctx, TextureHandle p_texture, InitialiserList<const TextureToMemoryCopyRegion> p_copy_regions) -> void
+	{
+		const Texture *texture{p_ctx->textures.try_get(p_texture)};
+		if (!texture)
+			return;
+
+		Vector<VkImageToMemoryCopy> copy_regions(p_copy_regions.size());
+		for (uint32 i{0u}; i < p_copy_regions.size(); ++i)
+		{
+			const auto &src_region{p_copy_regions[i]};
+			// Use the actual extent if the region's extent is 0
+			const VkExtent3D image_extent{
+				src_region.textureExtent.x == 0u ? texture->desc.extent.x : src_region.textureExtent.x,
+				src_region.textureExtent.y == 0u ? texture->desc.extent.y : src_region.textureExtent.y,
+				src_region.textureExtent.z == 0u ? texture->desc.extent.z : src_region.textureExtent.z
+			};
+
+			TST_PERMA_ASSERT(src_region.hostPointer);
+
+			auto &dst_region{copy_regions[i]};
+			dst_region.sType             = STYPE(IMAGE_TO_MEMORY_COPY);
+			dst_region.pNext             = nullptr;
+			dst_region.pHostPointer      = src_region.hostPointer;
+			dst_region.memoryRowLength   = 0;
+			dst_region.memoryImageHeight = 0;
+			dst_region.imageOffset       = VkOffset3D{src_region.textureOffset.x, src_region.textureOffset.y, src_region.textureOffset.z};
+			dst_region.imageExtent       = image_extent;
+			VkImageSubresourceLayers &image_subresource{dst_region.imageSubresource};
+			image_subresource.aspectMask     = get_vk_image_aspect_mask(texture->desc.format);
+			image_subresource.mipLevel       = src_region.textureSubresource.mipLevel;
+			image_subresource.baseArrayLayer = src_region.textureSubresource.baseLayer;
+			image_subresource.layerCount     = src_region.textureSubresource.layerCount;
+		}
+
+		VkCopyImageToMemoryInfo copy_image_to_memory_info{};
+		copy_image_to_memory_info.sType          = STYPE(COPY_IMAGE_TO_MEMORY_INFO);
+		copy_image_to_memory_info.pNext          = nullptr;
+		copy_image_to_memory_info.flags          = 0u;
+		copy_image_to_memory_info.srcImage       = texture->image;
+		copy_image_to_memory_info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+		copy_image_to_memory_info.regionCount    = copy_regions.size();
+		copy_image_to_memory_info.pRegions       = copy_regions.data();
+
+		vkCopyImageToMemory(p_ctx->logicalDevice, &copy_image_to_memory_info);
+	}
+
 	static auto create_swapchain_objects(GPUContext *p_ctx, Swapchain &p_swapchain, math::UInt2 p_extent, VkSwapchainKHR p_old_swapchain = nullptr) -> bool
 	{
 		VkSurfaceKHR surface{p_ctx->surfaces[p_swapchain.surface].surface};
@@ -3871,18 +3986,32 @@ namespace toaster::gpu
 		// The ideal present mode would be mailbox because it is not limited to the refresh rate of the monitor.
 		// However, not every device supports it. But Fifo is guaranteed to be supported, so that is the fallback option.
 		// Also, when using Mailbox, as there is no default framerate cap, your GPU usage may go to 100%. This is why I am using vk_NV_low_latency2.
-		VkPresentModeKHR present_mode{
-			std::ranges::any_of(available_present_modes, +[](const VkPresentModeKHR p_present_mode)
+
+		VkPresentModeKHR resolved_present_mode{VK_PRESENT_MODE_FIFO_KHR};
+		if (p_swapchain.targetPresentMode == EPresentMode::eMailbox)
+		{
+			if (std::ranges::any_of(available_present_modes, +[](const VkPresentModeKHR p_present_mode) -> bool
 			{
 				return p_present_mode == VK_PRESENT_MODE_MAILBOX_KHR;
-			})
-				? VK_PRESENT_MODE_MAILBOX_KHR
-				: VK_PRESENT_MODE_FIFO_KHR
-		};
+			}))
+			{
+				resolved_present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+			}
+		}
+		else if (p_swapchain.targetPresentMode == EPresentMode::eImmediate)
+		{
+			if (std::ranges::any_of(available_present_modes, +[](const VkPresentModeKHR p_present_mode) -> bool
+			{
+				return p_present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR;
+			}))
+			{
+				resolved_present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+			}
+		}
 
 		p_swapchain.surfaceFormat = surface_format;
 		p_swapchain.minImageCount = min_image_count;
-		p_swapchain.presentMode   = present_mode;
+		p_swapchain.presentMode   = resolved_present_mode;
 
 		VkExtent2D swapchain_extent{};
 
@@ -3908,7 +4037,7 @@ namespace toaster::gpu
 
 		VkSwapchainCreateInfoKHR swapchain_create_info{};
 		swapchain_create_info.sType            = STYPE(SWAPCHAIN_CREATE_INFO_KHR);
-		swapchain_create_info.pNext            = &swapchain_latency_create_info;
+		swapchain_create_info.pNext            = p_swapchain.lowLatencyEnable ? &swapchain_latency_create_info : nullptr;
 		swapchain_create_info.surface          = surface;
 		swapchain_create_info.minImageCount    = p_swapchain.minImageCount;
 		swapchain_create_info.imageFormat      = p_swapchain.surfaceFormat.format;
@@ -3929,18 +4058,21 @@ namespace toaster::gpu
 			return false;
 		}
 
-		VkLatencySleepModeInfoNV sleep_mode_info{};
-		sleep_mode_info.sType           = STYPE(LATENCY_SLEEP_MODE_INFO_NV);
-		sleep_mode_info.pNext           = nullptr;
-		sleep_mode_info.lowLatencyMode  = true;
-		sleep_mode_info.lowLatencyBoost = true;
+		if (p_swapchain.lowLatencyEnable)
+		{
+			VkLatencySleepModeInfoNV sleep_mode_info{};
+			sleep_mode_info.sType           = STYPE(LATENCY_SLEEP_MODE_INFO_NV);
+			sleep_mode_info.pNext           = nullptr;
+			sleep_mode_info.lowLatencyMode  = true;
+			sleep_mode_info.lowLatencyBoost = true;
 
-		if (p_swapchain.maxFramerate == c_uncappedFramerate)
-			sleep_mode_info.minimumIntervalUs = 0u;
-		else
-			sleep_mode_info.minimumIntervalUs = static_cast<uint32>(1'000'000.0 / static_cast<float64>(p_swapchain.maxFramerate));
+			if (p_swapchain.maxFramerate == c_uncappedFramerate)
+				sleep_mode_info.minimumIntervalUs = 0u;
+			else
+				sleep_mode_info.minimumIntervalUs = static_cast<uint32>(1'000'000.0 / static_cast<float64>(p_swapchain.maxFramerate));
 
-		TST_GPU_VK_CHECK_RESULT_MSG(vkSetLatencySleepModeNV(p_ctx->logicalDevice, p_swapchain.swapchain, &sleep_mode_info), "Failed to set latency sleep mode!");
+			TST_GPU_VK_CHECK_RESULT_MSG(vkSetLatencySleepModeNV(p_ctx->logicalDevice, p_swapchain.swapchain, &sleep_mode_info), "Failed to set latency sleep mode!");
+		}
 
 		p_swapchain.extent = {swapchain_extent.width, swapchain_extent.height};
 
@@ -4019,42 +4151,48 @@ namespace toaster::gpu
 		p_swapchain.renderFinishedSemaphores.clear();
 	}
 
-	auto swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent, uint32 p_target_min_image_count,
-						  uint32      p_max_framerate) -> SwapchainHandle
+	auto swapchain_create(GPUContext *p_ctx, const SwapchainDesc &p_desc) -> SwapchainHandle
 	{
 		Swapchain swapchain{};
-		swapchain.maxFramerate        = p_max_framerate;
-		swapchain.surface             = p_surface;
-		swapchain.extent              = p_initial_extent;
-		swapchain.targetMinImageCount = p_target_min_image_count;
+		swapchain.maxFramerate        = p_desc.maxFramerate;
+		swapchain.surface             = p_desc.surface;
+		swapchain.extent              = p_desc.initialExtent;
+		swapchain.targetMinImageCount = p_desc.targetMinImageCount;
+		swapchain.lowLatencyEnable    = p_desc.lowLatencyEnable;
+		swapchain.targetPresentMode   = p_desc.targetPresentMode;
 
-		VkSemaphoreTypeCreateInfo latency_semaphore_create_info{};
-		latency_semaphore_create_info.sType         = STYPE(SEMAPHORE_TYPE_CREATE_INFO);
-		latency_semaphore_create_info.pNext         = nullptr;
-		latency_semaphore_create_info.initialValue  = 0ull;
-		latency_semaphore_create_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+		if (p_desc.lowLatencyEnable)
+		{
+			VkSemaphoreTypeCreateInfo latency_semaphore_create_info{};
+			latency_semaphore_create_info.sType         = STYPE(SEMAPHORE_TYPE_CREATE_INFO);
+			latency_semaphore_create_info.pNext         = nullptr;
+			latency_semaphore_create_info.initialValue  = 0ull;
+			latency_semaphore_create_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
 
-		VkSemaphoreCreateInfo semaphore_create_info{};
-		semaphore_create_info.sType = STYPE(SEMAPHORE_CREATE_INFO);
-		semaphore_create_info.pNext = &latency_semaphore_create_info;
+			VkSemaphoreCreateInfo semaphore_create_info{};
+			semaphore_create_info.sType = STYPE(SEMAPHORE_CREATE_INFO);
+			semaphore_create_info.pNext = &latency_semaphore_create_info;
 
-		TST_GPU_VK_CHECK_RESULT_MSG(vkCreateSemaphore(p_ctx->logicalDevice, &semaphore_create_info, &p_ctx->allocatorCallbacks, &swapchain.latencySemaphore),
-									"Failed to create swapchain's latency timeline semaphore");
+			TST_GPU_VK_CHECK_RESULT_MSG(vkCreateSemaphore(p_ctx->logicalDevice, &semaphore_create_info, &p_ctx->allocatorCallbacks, &swapchain.latencySemaphore),
+										"Failed to create swapchain's latency timeline semaphore");
+		}
 
 		swapchain.imageAvailableSemaphores.resize(p_ctx->maxConcurrentSwapchainWorkloads);
 		static constexpr VkSemaphoreCreateInfo c_semaphore_create_info{STYPE(SEMAPHORE_CREATE_INFO), nullptr, 0u};
 		for (auto &semaphore: swapchain.imageAvailableSemaphores)
 			vkCreateSemaphore(p_ctx->logicalDevice, &c_semaphore_create_info, &p_ctx->allocatorCallbacks, &semaphore);
 
-		TST_PERMA_ASSERT_MSG(create_swapchain_objects(p_ctx, swapchain, p_initial_extent), "Failed to initially create swapchain");
+		TST_PERMA_ASSERT_MSG(create_swapchain_objects(p_ctx, swapchain, p_desc.initialExtent), "Failed to initially create swapchain");
 
 		return p_ctx->swapchains.emplace(std::move(swapchain));
 	}
 
 	auto swapchain_resize(GPUContext *p_ctx, SwapchainHandle p_swapchain, math::UInt2 p_extent) -> bool
 	{
-		if (vkDeviceWaitIdle(p_ctx->logicalDevice) != VK_SUCCESS)
+		VkResult result{vkDeviceWaitIdle(p_ctx->logicalDevice)};
+		if (result != VK_SUCCESS)
 		{
+			TST_PERMA_ASSERT(false);
 			TST_LOG_ERROR("Failed to wait idle on device");
 			return false;
 		}
@@ -4078,9 +4216,16 @@ namespace toaster::gpu
 		p_ctx->swapchains.destroy(p_swapchain);
 	}
 
+	auto swapchain_get_extent(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> math::UInt2
+	{
+		const Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
+		return swapchain.extent;
+	}
+
 	auto swapchain_set_max_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain, uint32 p_max_framerate) -> void
 	{
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
+		TST_PERMA_ASSERT_MSG(swapchain.lowLatencyEnable, "Swapchain was not created with lowLatencyEnable");
 		swapchain.maxFramerate = p_max_framerate;
 
 		if (swapchain.swapchain)
@@ -4102,7 +4247,10 @@ namespace toaster::gpu
 
 	auto swapchain_wait_for_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void
 	{
+		TST_PROFILE_SCP_N("swapchain_wait_for_framerate");
+
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
+		TST_PERMA_ASSERT_MSG(swapchain.lowLatencyEnable, "Swapchain was not created with lowLatencyEnable");
 		if (!swapchain.swapchain)
 			return;
 
@@ -4122,12 +4270,16 @@ namespace toaster::gpu
 		wait_info.pSemaphores    = &swapchain.latencySemaphore;
 		wait_info.pValues        = &swapchain.sleepSignalValue;
 		wait_info.flags          = 0u;
-		TST_GPU_VK_CHECK_RESULT_MSG(vkWaitSemaphores(p_ctx->logicalDevice, &wait_info, UINT32_MAX), "Failed to wait on swapchain latency semaphore");
+		// Keep a stalled latency signal from preventing the window event loop from running.
+		const VkResult wait_result{vkWaitSemaphores(p_ctx->logicalDevice, &wait_info, INFINITE)};
+		if (wait_result != VK_TIMEOUT)
+			TST_GPU_VK_CHECK_RESULT_MSG(wait_result, "Failed to wait on swapchain latency semaphore");
 	}
 
 	auto swapchain_set_frame_marker(GPUContext *p_ctx, SwapchainHandle p_swapchain, EFrameMarker p_marker) -> void
 	{
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
+		TST_PERMA_ASSERT_MSG(swapchain.lowLatencyEnable, "Swapchain was not created with lowLatencyEnable");
 		if (!swapchain.swapchain)
 			return;
 
@@ -4156,7 +4308,8 @@ namespace toaster::gpu
 		acquire_info.semaphore  = swapchain.imageAvailableSemaphores[swapchain.acquisitonIndex];
 		acquire_info.fence      = nullptr;
 		acquire_info.deviceMask = 1u;
-		if (vkAcquireNextImage2KHR(p_ctx->logicalDevice, &acquire_info, &swapchain.imageIndex) != VK_SUCCESS)
+		const VkResult result{vkAcquireNextImage2KHR(p_ctx->logicalDevice, &acquire_info, &swapchain.imageIndex)};
+		if (result != VK_SUCCESS)
 			return nullptr;
 
 		return swapchain.attachments[swapchain.imageIndex];
@@ -4199,15 +4352,125 @@ namespace toaster::gpu
 		vkCmdPipelineBarrier2(cmd.cmd, &dependency_info);
 	}
 
-	auto swapchain_submit_and_present(GPUContext *               p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_cmd_list,
-									  const SemaphoreSubmitInfo &p_signal_semaphore_info) -> bool
+	auto swapchain_submit_and_present(GPUContext *p_ctx, InitialiserList<const SwapchainHandle> p_swapchains, InitialiserList<const CommandListHandle> p_cmd_lists,
+									  const SemaphoreSubmitInfo &p_signal_semaphore_info, InitialiserList<const SemaphoreSubmitInfo> p_wait_semaphore_infos) -> bool
 	{
-		return swapchain_submit_and_present(p_ctx, p_swapchain, p_cmd_list, p_signal_semaphore_info, {});
+		TST_PROFILE_SCP_N("swapchain_submit_and_present");
+
+		Vector<VkSemaphoreSubmitInfo> wait_infos(p_swapchains.size() + p_wait_semaphore_infos.size());
+		Vector<VkSemaphoreSubmitInfo> signal_infos(p_swapchains.size() + 1ull);
+		Vector<VkSemaphore>           render_finished_semaphores(p_swapchains.size());
+		Vector<VkSwapchainKHR>        vk_swapchains(p_swapchains.size());
+		Vector<uint32>                image_indices(p_swapchains.size());
+
+		p_ctx->swapchains.for_each(p_swapchains, [&](Swapchain &p_swapchain, uint64 p_index) -> void
+		{
+			CommandList &cmd{p_ctx->commandLists[p_cmd_lists[p_index]]};
+			TST_ASSERT((cmd.flags & EInternalCommandListFlagBits::eOpen));
+
+			Texture &colour_attachment{p_ctx->textures[p_swapchain.attachments[p_swapchain.imageIndex]]};
+
+			VkImageMemoryBarrier2 general_to_present_src{};
+			general_to_present_src.sType               = STYPE(IMAGE_MEMORY_BARRIER_2);
+			general_to_present_src.pNext               = nullptr;
+			general_to_present_src.image               = colour_attachment.image;
+			general_to_present_src.srcAccessMask       = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+			general_to_present_src.dstAccessMask       = VK_ACCESS_2_NONE;
+			general_to_present_src.srcStageMask        = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+			general_to_present_src.dstStageMask        = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+			general_to_present_src.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			general_to_present_src.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			general_to_present_src.oldLayout           = VK_IMAGE_LAYOUT_GENERAL;
+			general_to_present_src.newLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+			VkImageSubresourceRange &subresource_range{general_to_present_src.subresourceRange};
+			subresource_range.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+			subresource_range.baseMipLevel   = 0u;
+			subresource_range.levelCount     = 1u;
+			subresource_range.baseArrayLayer = 0u;
+			subresource_range.layerCount     = 1u;
+
+			VkDependencyInfo dependency_info{};
+			dependency_info.sType                    = STYPE(DEPENDENCY_INFO);
+			dependency_info.pNext                    = nullptr;
+			dependency_info.imageMemoryBarrierCount  = 1u;
+			dependency_info.pImageMemoryBarriers     = &general_to_present_src;
+			dependency_info.bufferMemoryBarrierCount = 0u;
+			dependency_info.memoryBarrierCount       = 0u;
+
+			vkCmdPipelineBarrier2(cmd.cmd, &dependency_info);
+
+			cmd_list_close(p_ctx, p_cmd_lists[p_index]);
+
+			auto &wait_info{wait_infos[p_index]};
+			wait_info.sType       = STYPE(SEMAPHORE_SUBMIT_INFO);
+			wait_info.pNext       = nullptr;
+			wait_info.semaphore   = p_swapchain.imageAvailableSemaphores[p_swapchain.acquisitonIndex];
+			wait_info.value       = 0ull; // Binary semaphore
+			wait_info.stageMask   = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+			wait_info.deviceIndex = 0u;
+
+			auto &signal_info{signal_infos[p_index]};
+			signal_info.sType       = STYPE(SEMAPHORE_SUBMIT_INFO);
+			signal_info.pNext       = nullptr;
+			signal_info.semaphore   = p_swapchain.renderFinishedSemaphores[p_swapchain.imageIndex];
+			signal_info.value       = 0ull; // Binary semaphore
+			signal_info.stageMask   = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+			signal_info.deviceIndex = 0u;
+
+			render_finished_semaphores[p_index] = p_swapchain.renderFinishedSemaphores[p_swapchain.imageIndex];
+
+			vk_swapchains[p_index] = p_swapchain.swapchain;
+			image_indices[p_index] = p_swapchain.imageIndex;
+		});
+
+		const uint32 wait_info_offset{p_swapchains.size()};
+		for (uint32 i{0u}; i < p_wait_semaphore_infos.size(); ++i)
+		{
+			auto &wait_info{wait_infos[wait_info_offset + i]};
+			wait_info.sType       = STYPE(SEMAPHORE_SUBMIT_INFO);
+			wait_info.pNext       = nullptr;
+			wait_info.semaphore   = p_ctx->semaphores[p_wait_semaphore_infos[i].semaphore].semaphore;
+			wait_info.value       = p_wait_semaphore_infos[i].value; // Timeline semaphore
+			wait_info.stageMask   = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+			wait_info.deviceIndex = 0u;
+		}
+
+		const uint32 signal_info_offset{p_swapchains.size()};
+		auto &       custom_signal_info{signal_infos[signal_info_offset]};
+		custom_signal_info.sType       = STYPE(SEMAPHORE_SUBMIT_INFO);
+		custom_signal_info.pNext       = nullptr;
+		custom_signal_info.semaphore   = p_ctx->semaphores.try_get(p_signal_semaphore_info.semaphore)->semaphore;
+		custom_signal_info.value       = p_signal_semaphore_info.value; // Timeline semaphore
+		custom_signal_info.stageMask   = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+		custom_signal_info.deviceIndex = 0u;
+
+		submit(p_ctx, EQueueType::eGraphics, p_cmd_lists, wait_infos, signal_infos);
+
+		VkPresentInfoKHR present_info{};
+		present_info.sType              = STYPE(PRESENT_INFO_KHR);
+		present_info.pNext              = nullptr;
+		present_info.waitSemaphoreCount = render_finished_semaphores.size();
+		present_info.pWaitSemaphores    = render_finished_semaphores.data();
+		present_info.swapchainCount     = p_swapchains.size();
+		present_info.pSwapchains        = vk_swapchains.data();
+		present_info.pImageIndices      = image_indices.data();
+		present_info.pResults           = nullptr;
+
+		const VkResult result{vkQueuePresentKHR(p_ctx->queues[static_cast<uint32>(EQueueType::eGraphics)], &present_info)};
+
+		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+			return false;
+		else if (result != VK_SUCCESS)
+			TST_PERMA_ASSERT_MSG(false, "Failed to present swapchain image!");
+
+		return true;
 	}
 
 	auto swapchain_submit_and_present(GPUContext *p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_cmd_list, const SemaphoreSubmitInfo &p_signal_semaphore_info,
 									  InitialiserList<const SemaphoreSubmitInfo> p_wait_semaphore_infos) -> bool
 	{
+		TST_PROFILE_SCP_N("swapchain_submit_and_present");
+
 		Swapchain &  swapchain{p_ctx->swapchains[p_swapchain]};
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 		TST_ASSERT((cmd.flags & EInternalCommandListFlagBits::eOpen));
@@ -4291,7 +4554,10 @@ namespace toaster::gpu
 			custom_submit_info.deviceIndex = 0u;
 		}
 
-		submit(p_ctx, EQueueType::eGraphics, p_cmd_list, wait_infos, signal_infos);
+		{
+			TST_PROFILE_SCP_N("submit");
+			submit(p_ctx, EQueueType::eGraphics, p_cmd_list, wait_infos, signal_infos);
+		}
 
 		VkLatencySubmissionPresentIdNV present_id_info_nv{};
 		present_id_info_nv.sType     = STYPE(LATENCY_SUBMISSION_PRESENT_ID_NV);
@@ -4308,7 +4574,12 @@ namespace toaster::gpu
 		present_info.pImageIndices      = &swapchain.imageIndex;
 		present_info.pResults           = nullptr;
 
-		const VkResult result{vkQueuePresentKHR(p_ctx->queues[static_cast<uint32>(EQueueType::eGraphics)], &present_info)};
+		VkResult result;
+		{
+			TST_PROFILE_SCP_N("vkQueuePresentKHR");
+
+			result = vkQueuePresentKHR(p_ctx->queues[EQueueType::eGraphics], &present_info);
+		}
 
 		++swapchain.nextPresentId;
 

@@ -23,7 +23,7 @@
 #else
 
 #define TST_ASSERT(__expr)
-#define TST_ASSERT_MSG(__expr, __msg)
+#define TST_ASSERT_MSG(__expr, ...)
 
 #endif
 

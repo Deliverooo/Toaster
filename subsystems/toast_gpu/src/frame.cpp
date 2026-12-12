@@ -36,7 +36,7 @@ namespace toaster::gpu
 		Vector<uint32> heapSlots;
 		uint64         graphicsTimelineValue{0u};
 
-		uint64 descriptorHeap{0u}; // gpu::ResourceDescriptorHeapHandle or gpu::SamplerDescriptorHeapHandle
+		HandleVariant descriptorHeap{0ull}; // gpu::ResourceDescriptorHeapHandle or gpu::SamplerDescriptorHeapHandle
 
 		EDeferredDeletionType type;
 	};
@@ -74,17 +74,17 @@ namespace toaster::gpu
 			}
 			case DeferredDeletion::EDeferredDeletionType::eBufferHeapSlot:
 			{
-				resource_descriptor_heap_free_buffer_slots(p_ctx->gpuCtx, static_cast<ResourceDescriptorHeapHandle>(p_dd.descriptorHeap), p_dd.heapSlots);
+				resource_descriptor_heap_free_buffer_slots(p_ctx->gpuCtx, p_dd.descriptorHeap.as<ResourceDescriptorHeap>(), p_dd.heapSlots);
 				break;
 			}
 			case DeferredDeletion::EDeferredDeletionType::eTextureHeapSlot:
 			{
-				resource_descriptor_heap_free_texture_slots(p_ctx->gpuCtx, static_cast<ResourceDescriptorHeapHandle>(p_dd.descriptorHeap), p_dd.heapSlots);
+				resource_descriptor_heap_free_texture_slots(p_ctx->gpuCtx, p_dd.descriptorHeap.as<ResourceDescriptorHeap>(), p_dd.heapSlots);
 				break;
 			}
 			case DeferredDeletion::EDeferredDeletionType::eSamplerHeapSlot:
 			{
-				sampler_descriptor_heap_free_sampler_slots(p_ctx->gpuCtx, static_cast<SamplerDescriptorHeapHandle>(p_dd.descriptorHeap), p_dd.heapSlots);
+				sampler_descriptor_heap_free_sampler_slots(p_ctx->gpuCtx, p_dd.descriptorHeap.as<SamplerDescriptorHeap>(), p_dd.heapSlots);
 				break;
 			}
 		}
@@ -127,6 +127,11 @@ namespace toaster::gpu
 		return p_ctx->maxFramesInFlight;
 	}
 
+	auto frame_ctx_get_frame_index(FrameContext *p_ctx) -> uint32
+	{
+		return p_ctx->currentFrameIndex;
+	}
+
 	auto begin_frame(FrameContext *p_ctx, uint32 p_frame_index) -> void
 	{
 		p_frame_index            %= p_ctx->maxFramesInFlight; // Wrap it to the max frames in flight
@@ -161,7 +166,15 @@ namespace toaster::gpu
 		const uint64 counter_value{++p_ctx->graphicsTimelineCounter};
 		p_ctx->graphicsTimelineValues[p_ctx->currentFrameIndex] = counter_value;
 
-		return swapchain_submit_and_present(p_ctx->gpuCtx, p_swapchain, p_command_list, {p_ctx->graphicsTimelineSemaphore, counter_value});
+		return swapchain_submit_and_present(p_ctx->gpuCtx, p_swapchain, p_command_list, {p_ctx->graphicsTimelineSemaphore, counter_value}, {});
+	}
+
+	auto submit_and_present(FrameContext *p_ctx, InitialiserList<const SwapchainHandle> p_swapchains, InitialiserList<const CommandListHandle> p_command_lists) -> bool
+	{
+		const uint64 counter_value{++p_ctx->graphicsTimelineCounter};
+		p_ctx->graphicsTimelineValues[p_ctx->currentFrameIndex] = counter_value;
+
+		return swapchain_submit_and_present(p_ctx->gpuCtx, p_swapchains, p_command_lists, {p_ctx->graphicsTimelineSemaphore, counter_value}, {});
 	}
 
 	auto submit(FrameContext *p_ctx, InitialiserList<const CommandListHandle> p_cmd_lists) -> void
@@ -210,7 +223,7 @@ namespace toaster::gpu
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .heapSlots = Vector<uint32>{p_buffer_slots.begin(), p_buffer_slots.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
-												  .descriptorHeap = static_cast<uint64>(p_resource_heap),
+												  .descriptorHeap = p_resource_heap,
 												  .type = DeferredDeletion::EDeferredDeletionType::eBufferHeapSlot
 											  });
 		mtx_unlock(&p_ctx->deferredDeletionMutex);
@@ -227,7 +240,7 @@ namespace toaster::gpu
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .heapSlots = Vector<uint32>{p_texture_slots.begin(), p_texture_slots.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
-												  .descriptorHeap = static_cast<uint64>(p_resource_heap),
+												  .descriptorHeap = p_resource_heap,
 												  .type = DeferredDeletion::EDeferredDeletionType::eTextureHeapSlot
 											  });
 		mtx_unlock(&p_ctx->deferredDeletionMutex);
@@ -244,7 +257,7 @@ namespace toaster::gpu
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .heapSlots = Vector<uint32>{p_sampler_slots.begin(), p_sampler_slots.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
-												  .descriptorHeap = static_cast<uint64>(p_sampler_heap),
+												  .descriptorHeap = p_sampler_heap,
 												  .type = DeferredDeletion::EDeferredDeletionType::eSamplerHeapSlot
 											  });
 		mtx_unlock(&p_ctx->deferredDeletionMutex);

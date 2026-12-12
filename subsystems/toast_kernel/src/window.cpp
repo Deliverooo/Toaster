@@ -181,8 +181,14 @@ namespace toaster::knl
 		DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_preference, sizeof(uint32));
 
 		p_out_window.surface   = gpu::surface_create(p_out_window.gpuCtx, hwnd);
-		p_out_window.swapchain = gpu::swapchain_create(p_out_window.gpuCtx, p_out_window.surface, {p_out_window.cbData.width, p_out_window.cbData.height}, 3u,
-													   gpu::c_uncappedFramerate);
+		p_out_window.swapchain = gpu::swapchain_create(p_out_window.gpuCtx, gpu::SwapchainDesc{
+														   .surface = p_out_window.surface,
+														   .initialExtent = {p_out_window.cbData.width, p_out_window.cbData.height},
+														   .targetMinImageCount = 3u,
+														   .maxFramerate = gpu::c_uncappedFramerate,
+														   .lowLatencyEnable = true,
+														   .targetPresentMode = gpu::EPresentMode::eMailbox
+													   });
 
 		if (p_desc.startMaximized)
 			window_maximise(p_out_window);
@@ -237,7 +243,7 @@ namespace toaster::knl
 		return true;
 	}
 
-	auto window_begin_frame(Window &p_window, gpu::CommandListHandle p_cmd) -> bool
+	auto window_begin_frame(Window &p_window) -> bool
 	{
 		p_window.currentTexture = gpu::swapchain_acquire_next_image(p_window.gpuCtx, p_window.swapchain);
 
@@ -256,15 +262,28 @@ namespace toaster::knl
 			return false;
 		}
 
-		gpu::swapchain_insert_pre_render_resource_barrier(p_window.gpuCtx, p_cmd, p_window.currentTexture);
-
 		return true;
 	}
 
 	auto window_submit_and_present(Window &p_window, gpu::FrameContext *p_frame_ctx, gpu::CommandListHandle p_cmd) -> void
 	{
 		const bool success{gpu::submit_and_present(p_frame_ctx, p_window.swapchain, p_cmd)};
-		TST_PERMA_ASSERT(success);
+		if (!success || p_window.cbData.stateFlags & EWindowStateFlagBits::eResized)
+		{
+			if (window_is_invalid_size(p_window))
+				return;
+
+			const math::UInt2 current_size{window_get_size(p_window)};
+			gpu::swapchain_resize(p_window.gpuCtx, p_window.swapchain, current_size);
+
+			WindowResizeEvent event{current_size};
+			if (p_window.cbData.eventCallback)
+				p_window.cbData.eventCallback(event, p_window.cbData.eventCallbackUserData);
+
+			p_window.cbData.stateFlags &= ~EWindowStateFlagBits::eResized;
+
+			return;
+		}
 
 		// Set the current key states to the previous ones
 		input_update(&p_window.cbData.inputCtx);
@@ -341,6 +360,11 @@ namespace toaster::knl
 	auto window_get_size(const Window &p_window) -> math::UInt2
 	{
 		return math::UInt2{p_window.cbData.width, p_window.cbData.height};
+	}
+
+	auto window_get_rendering_area_size(const Window &p_window) -> math::UInt2
+	{
+		return gpu::swapchain_get_extent(p_window.gpuCtx, p_window.swapchain);
 	}
 
 	auto window_get_aspect_ratio(const Window &p_window) -> float32

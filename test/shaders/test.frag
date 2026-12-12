@@ -22,5 +22,7 @@ layout (push_constant) uniform PushData
 void main()
 {
 //    float4 tex_colour = SAMPLE_TEXTURE(pcs.textureHeapId, pcs.samplerHeapId, m_In.texCoord);
-    o_Colour = float4(1.0f);
+
+    float4 final_colour = float4(m_In.texCoord, 0.0f, 1.0f);
+    o_Colour = final_colour;
 }

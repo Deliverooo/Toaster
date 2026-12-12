@@ -337,7 +337,8 @@ namespace toaster::gpu
 		eStorage                = TST_BIT(3u),
 		eColourAttachment       = TST_BIT(4u),
 		eDepthStencilAttachment = TST_BIT(5u),
-		eTransient              = TST_BIT(6u)
+		eTransient              = TST_BIT(6u),
+		eHostTransfer           = TST_BIT(7u)
 	};
 
 	TST_SPECIALISE_FLAGS(ETextureUsageFlagBits, ETextureUsageFlags);
@@ -643,6 +644,24 @@ namespace toaster::gpu
 
 	#pragma endregion
 
+	#pragma region swapchain
+
+	constexpr uint32 c_uncappedFramerate{UINT32_MAX};
+
+	enum class EPresentMode : uint8 { eImmediate, eFifo, eMailbox };
+
+	struct TST_GPU_API SwapchainDesc
+	{
+		SurfaceHandle surface{nullptr};
+		math::UInt2   initialExtent{0u, 0u};
+		uint32        targetMinImageCount{3u};
+		uint32        maxFramerate{c_uncappedFramerate};
+		bool          lowLatencyEnable{true};
+		EPresentMode  targetPresentMode{EPresentMode::eMailbox};
+	};
+
+	#pragma endregion
+
 	#pragma region transfer command
 
 	struct TST_GPU_API BufferCopyRegion
@@ -666,6 +685,15 @@ namespace toaster::gpu
 		// If any of the components in textureExtent are 0, it will use the actual extent for that dimension from the texture's internal desc
 		math::UInt3        textureExtent{0u, 0u, 0u};
 		TextureSubresource textureSubresource{};
+	};
+
+	struct TST_GPU_API TextureToMemoryCopyRegion
+	{
+		void *             hostPointer{nullptr};
+		TextureSubresource textureSubresource{};
+		math::Int3         textureOffset{0, 0, 0};
+		// If any of the components in textureExtent are 0, it will use the actual extent for that dimension from the texture's internal desc
+		math::UInt3 textureExtent{0u, 0u, 0u};
 	};
 
 	#pragma endregion
@@ -703,7 +731,9 @@ namespace toaster::gpu
 
 	#pragma region utility
 
+	// This is only really useful in KTX texture loading
 	auto TST_GPU_API format_from_vk_format(uint32 p_vk_format) -> EFormat;
+	auto TST_GPU_API vk_format_from_format(EFormat p_format) -> uint32;
 
 	inline auto distribute_workgroup_count(const GPUContext *p_ctx, uint32 p_work_group_size) -> uint32
 	{
@@ -767,11 +797,14 @@ namespace toaster::gpu
 	auto TST_GPU_API cmd_execute_cmd_lists(GPUContext *                             p_ctx, CommandListHandle p_primary_command_list,
 										   InitialiserList<const CommandListHandle> p_secondary_command_lists) -> void;
 
-	// Copy command
+	// Copy commands
 	auto TST_GPU_API cmd_copy_buffer(GPUContext *                            p_ctx, CommandListHandle p_cmd_list, BufferHandle p_src_buffer, BufferHandle p_dst_buffer,
 									 InitialiserList<const BufferCopyRegion> p_copy_regions) -> void;
 
 	auto TST_GPU_API cmd_copy_buffer_to_texture(GPUContext *p_ctx, CommandListHandle p_cmd_list, BufferHandle p_src_buffer, TextureHandle p_dst_texture,
+												InitialiserList<const BufferTextureCopyRegion> p_copy_regions) -> void;
+
+	auto TST_GPU_API cmd_copy_texture_to_buffer(GPUContext *p_ctx, CommandListHandle p_cmd_list, TextureHandle p_src_texture, BufferHandle p_dst_buffer,
 												InitialiserList<const BufferTextureCopyRegion> p_copy_regions) -> void;
 
 	auto TST_GPU_API cmd_fill_buffer(GPUContext *p_ctx, CommandListHandle p_cmd_list, BufferHandle p_buffer, uint64 p_dst_offset, uint64 p_size, uint32 p_data) -> void;
@@ -981,15 +1014,16 @@ namespace toaster::gpu
 
 	[[nodiscard]] auto TST_GPU_API texture_get_desc(GPUContext *p_ctx, TextureHandle p_texture) -> const TextureDesc &;
 
+	auto TST_GPU_API texture_copy_to_memory(GPUContext *p_ctx, TextureHandle p_texture, InitialiserList<const TextureToMemoryCopyRegion> p_copy_regions) -> void;
+
 	#pragma endregion
 
 	#pragma region swapchain
 
-	constexpr uint32 c_uncappedFramerate{UINT32_MAX};
+	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, const SwapchainDesc &p_desc) -> SwapchainHandle;
+	auto TST_GPU_API               swapchain_destroy(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void;
 
-	[[nodiscard]] auto TST_GPU_API swapchain_create(GPUContext *p_ctx, SurfaceHandle p_surface, math::UInt2 p_initial_extent, uint32 p_target_min_image_count = 3u,
-													uint32      p_max_framerate = c_uncappedFramerate) -> SwapchainHandle;
-	auto TST_GPU_API swapchain_destroy(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void;
+	auto TST_GPU_API swapchain_get_extent(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> math::UInt2;
 
 	auto TST_GPU_API swapchain_set_max_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain, uint32 p_max_framerate) -> void;
 	auto TST_GPU_API swapchain_wait_for_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void;
@@ -1006,8 +1040,9 @@ namespace toaster::gpu
 	auto TST_GPU_API swapchain_insert_pre_render_resource_barrier(GPUContext *p_ctx, CommandListHandle p_cmd_list, TextureHandle p_attachment_texture) -> void;
 
 	// Returns true if successful, false if the present operation was unsuccessful. Recreate if false
-	auto TST_GPU_API swapchain_submit_and_present(GPUContext *               p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_cmd_list,
-												  const SemaphoreSubmitInfo &p_signal_semaphore_info) -> bool;
+	auto TST_GPU_API swapchain_submit_and_present(GPUContext *                               p_ctx, InitialiserList<const SwapchainHandle> p_swapchains,
+												  InitialiserList<const CommandListHandle>   p_cmd_lists, const SemaphoreSubmitInfo &      p_signal_semaphore_info,
+												  InitialiserList<const SemaphoreSubmitInfo> p_wait_semaphore_infos) -> bool;
 	auto TST_GPU_API swapchain_submit_and_present(GPUContext *                               p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_cmd_list,
 												  const SemaphoreSubmitInfo &                p_signal_semaphore_info,
 												  InitialiserList<const SemaphoreSubmitInfo> p_wait_semaphore_infos) -> bool;

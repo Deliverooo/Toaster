@@ -14,8 +14,8 @@ target_sources(ToastLib PRIVATE ${SRC})
 target_link_libraries(ToastLib PUBLIC fmt::fmt)
 
 if (TOASTER_USE_RPMALLOC)
-	target_link_libraries(ToastLib PUBLIC rpmalloc::rpmalloc)
-	target_compile_definitions(ToastLib PUBLIC "TST_USE_RPMALLOC")
+	target_link_libraries(ToastLib PUBLIC rpmalloc)
+	target_compile_definitions(ToastLib PUBLIC "TOASTER_USE_RPMALLOC")
 endif ()
 
 tst_add_default_compile_definitions(ToastLib)

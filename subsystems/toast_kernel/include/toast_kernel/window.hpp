@@ -65,7 +65,7 @@ namespace toaster::knl
 	auto TST_KERNEL_API window_check_for_resize(Window &p_window) -> bool;
 
 	// Returns false if the application should skip rendering the current frame
-	auto TST_KERNEL_API window_begin_frame(Window &p_window, gpu::CommandListHandle p_cmd) -> bool;
+	auto TST_KERNEL_API window_begin_frame(Window &p_window) -> bool;
 	auto TST_KERNEL_API window_submit_and_present(Window &p_window, gpu::FrameContext *p_frame_ctx, gpu::CommandListHandle p_cmd) -> void;
 
 	auto TST_KERNEL_API window_set_event_callback(Window &p_window, EventCallbackFn p_callback) -> void;
@@ -86,6 +86,7 @@ namespace toaster::knl
 
 	auto TST_KERNEL_API window_is_invalid_size(const Window &p_window) -> bool;
 	auto TST_KERNEL_API window_get_size(const Window &p_window) -> math::UInt2;
+	auto TST_KERNEL_API window_get_rendering_area_size(const Window &p_window) -> math::UInt2;
 	auto TST_KERNEL_API window_get_aspect_ratio(const Window &p_window) -> float32;
 
 	auto TST_KERNEL_API window_get_hwnd(const Window &p_window) -> void *; // HWND

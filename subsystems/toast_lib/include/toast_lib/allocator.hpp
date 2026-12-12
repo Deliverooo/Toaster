@@ -3,7 +3,7 @@
 #include "toast_assert.hpp"
 #include "toast_lib.hpp"
 
-#ifdef TST_USE_RPMALLOC
+#ifdef TOASTER_USE_RPMALLOC
 #include <rpmalloc/rpmalloc.h>
 
 #define TST_MALLOC(__size) rpmalloc(__size)
@@ -27,21 +27,21 @@ namespace toaster
 
 	struct TST_LIB_API Allocator
 	{
-		#ifdef TST_USE_RPMALLOC
+		#ifdef TOASTER_USE_RPMALLOC
 		rpmalloc_interface_t mallocInterface;
 		#endif
 	};
 
 	inline auto TST_LIB_API allocator_create(Allocator &p_out_allocator) -> void
 	{
-		#ifdef TST_USE_RPMALLOC
+		#ifdef TOASTER_USE_RPMALLOC
 		rpmalloc_initialize(&p_out_allocator.mallocInterface);
 		#endif
 	}
 
 	inline auto TST_LIB_API allocator_destroy([[maybe_unused]] Allocator &p_allocator) -> void
 	{
-		#ifdef TST_USE_RPMALLOC
+		#ifdef TOASTER_USE_RPMALLOC
 		rpmalloc_finalize();
 		#endif
 	}
