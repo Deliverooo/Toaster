@@ -11,7 +11,7 @@ target_include_directories(ToastLib PUBLIC
 
 target_sources(ToastLib PRIVATE ${SRC})
 
-target_link_libraries(ToastLib PUBLIC fmt::fmt)
+target_link_libraries(ToastLib PUBLIC fmt::fmt-header-only)
 
 if (TOASTER_USE_RPMALLOC)
 	target_link_libraries(ToastLib PUBLIC rpmalloc)

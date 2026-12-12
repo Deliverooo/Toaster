@@ -28,6 +28,8 @@ TST_OS_WINMAIN()
 	os::OutputConsole output_console{};
 	os::output_console_create(output_console, L"Toaster Test Output");
 
+	TST_LOG_INFO("Orbo");
+
 	#if 1
 
 	struct Application;

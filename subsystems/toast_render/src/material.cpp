@@ -8,7 +8,6 @@
 #include "toast_gpu/frame.hpp"
 #include "toast_gpu/upload.hpp"
 
-#include <algorithm>
 #include <bit>
 
 namespace toaster::rnd

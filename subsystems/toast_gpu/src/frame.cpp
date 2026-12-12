@@ -34,7 +34,7 @@ namespace toaster::gpu
 
 		HandleArray    handles;
 		Vector<uint32> heapSlots;
-		uint64         graphicsTimelineValue{0u};
+		uint64         graphicsTimelineValue{0ull};
 
 		HandleVariant descriptorHeap{0ull}; // gpu::ResourceDescriptorHeapHandle or gpu::SamplerDescriptorHeapHandle
 
