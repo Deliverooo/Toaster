@@ -8,6 +8,7 @@ namespace toaster::gpu
 	struct VirtualBlock
 	{
 		VmaVirtualBlock block{nullptr};
+		mtx_t           allocationMtx;
 	};
 
 	struct VirtualAllocation
@@ -31,6 +32,7 @@ namespace toaster::gpu
 
 		ctx->virtualBlocks.setDestructorFn(+[](VirtualBlock *p_data, void *) -> void
 		{
+			mtx_destroy(&p_data->allocationMtx);
 			vmaDestroyVirtualBlock(p_data->block);
 		});
 
@@ -39,14 +41,12 @@ namespace toaster::gpu
 		{
 			const auto ctx{static_cast<AllocationContext *>(p_ctx)};
 
-			#if TST_DEBUG
-			if (const VirtualBlock *block{ctx->virtualBlocks.try_get(p_data->block)})
-				vmaVirtualFree(block->block, p_data->allocation);
-			else
-				TST_PERMA_ASSERT_MSG(false, "Attempted to free virtual allocation after destroying associated block!");
-			#else
-			const VirtualBlock &block{ctx->virtualBlocks[p_data->block]}; vmaVirtualFree(block.block, p_data->allocation);
-			#endif
+			VirtualBlock *block{ctx->virtualBlocks.try_get(p_data->block)};
+			TST_ASSERT_MSG(block, "Attempted to free virtual allocation after destroying associated block!");
+
+			mtx_lock(&block->allocationMtx);
+			vmaVirtualFree(block->block, p_data->allocation);
+			mtx_unlock(&block->allocationMtx);
 		});
 
 		return ctx;
@@ -70,7 +70,10 @@ namespace toaster::gpu
 		if (vmaCreateVirtualBlock(&virtual_block_create_info, &block) != VK_SUCCESS)
 			return nullptr;
 
-		return p_ctx->virtualBlocks.emplace(VirtualBlock{block});
+		VirtualBlock out_block{};
+		out_block.block = block;
+		mtx_init(&out_block.allocationMtx, mtx_plain);
+		return p_ctx->virtualBlocks.emplace(std::move(out_block));
 	}
 
 	auto virtual_block_destroy(AllocationContext *p_ctx, VirtualBlockHandle p_virtual_block) -> void
@@ -80,7 +83,7 @@ namespace toaster::gpu
 
 	auto virtual_block_allocate(AllocationContext *p_ctx, VirtualBlockHandle p_virtual_block, uint64 p_size, uint64 p_alignment) -> VirtualAllocationHandle
 	{
-		const VirtualBlock &block{p_ctx->virtualBlocks[p_virtual_block]};
+		VirtualBlock &block{p_ctx->virtualBlocks[p_virtual_block]};
 
 		VmaVirtualAllocationCreateInfo virtual_allocation_create_info{};
 		virtual_allocation_create_info.size      = p_size;
@@ -89,8 +92,13 @@ namespace toaster::gpu
 		VmaVirtualAllocation allocation;
 		uint64               allocation_offset;
 
+		mtx_lock(&block.allocationMtx);
 		if (vmaVirtualAllocate(block.block, &virtual_allocation_create_info, &allocation, &allocation_offset) != VK_SUCCESS)
+		{
+			mtx_unlock(&block.allocationMtx);
 			return nullptr;
+		}
+		mtx_unlock(&block.allocationMtx);
 
 		return p_ctx->virtualAllocations.emplace(VirtualAllocation{allocation, p_virtual_block, allocation_offset});
 	}

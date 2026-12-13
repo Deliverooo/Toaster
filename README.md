@@ -35,12 +35,10 @@ directory in the SDK to your **System** environment varible list.
 
 From here, you can call `find_package(Toaster CONFIG
 REQUIRED)` in your CMake projects and use Toaster's subsystems (in CMake the targets are: `Toaster::ToastMath`, `Toaster::
-ToastOS`, `Toaster::ToastLib`, `Toaster::ToastGPU`, `Toaster::ToastRender`, `Toaster::ToastKernel` and
-`Toaster::ToastAsset`)
+ToastOS`, `Toaster::ToastLib`, `Toaster::ToastGPU`, `Toaster::ToastRender`, `Toaster::ToastKernel`)
 
 # Planned Features
 
 - Even more work on the GPU API to make it essentially a whole library ecosystem
-- Possible integration of KTX2 textures and GLTF models/animations to achieve even more *peak* performance
 - Improvements to the TSM (Toaster Math) library to support SIMD without using DirectXMath (I don't like Microsoft's
   APIs)
