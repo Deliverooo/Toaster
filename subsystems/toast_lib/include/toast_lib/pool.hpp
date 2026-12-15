@@ -1,14 +1,15 @@
 #pragma once
 
 #include <atomic>
-#include <threads.h>
 
 #include "array.hpp"
 #include "bit.h"
+#include "concurrency.hpp"
 #include "handle.hpp"
 #include "initialiser_list.hpp"
 #include "toast_assert.hpp"
 #include "vector.hpp"
+
 
 namespace toaster
 {
@@ -390,7 +391,9 @@ namespace toaster
 				if ((metadata_value & c_magicMask) != handle.getMagic() || !(metadata_value & c_aliveMask))
 					continue;
 
-				const uint32 next_magic{((metadata_value & c_magicMask) + 1u) & c_magicMask}; // Increment the magic
+				uint32 next_magic{((metadata_value & c_magicMask) + 1u) & c_magicMask}; // Increment the magic
+				if (next_magic == 0u)                                                   // Prevent wraparounds from returning invalid magic
+					next_magic = 1u;
 				slot.metadata.metadata.store(next_magic, std::memory_order_release);          // Ignore the alive mask because the slot is now dead
 
 				auto data{reinterpret_cast<TData *>(&slot.storage)};

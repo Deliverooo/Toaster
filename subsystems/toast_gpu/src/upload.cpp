@@ -3,23 +3,23 @@
 #include <algorithm>
 #include <numeric>
 #include <ranges>
-#include <threads.h>
 #include <variant>
 
 #include "toast_gpu/allocation.hpp"
 #include "toast_gpu/api.hpp"
 #include "toast_lib/atomic.hpp"
+#include "toast_lib/concurrency.hpp"
 #include "toast_lib/map.hpp"
 #include "toast_lib/pool.hpp"
 #include "toast_lib/queue.hpp"
 #include "toast_lib/set.hpp"
-#include "toast_lib/util_defines.h"
+#include "toast_lib/util_defines.hpp"
 
 namespace toaster::gpu
 {
 	struct StateTracker
 	{
-		mtx_t                    ticketMutex;
+		Mutex                    ticketMutex;
 		Vector<uint64>           timelineTickets;
 		StateTrackerReadyFn      readyCb{nullptr};
 		TST_ALIGN_ATOMIC(uint32) pendingUploads{0u};
@@ -102,14 +102,14 @@ namespace toaster::gpu
 		Vector<CommandListHandle>      commandLists;
 		Vector<uint64>                 uploadTimeline;
 
-		mtx_t aliveStateTrackerMtx;
-		mtx_t pageMtx;
-		mtx_t uploadMtx;
-		mtx_t batchMtx;
+		Mutex aliveStateTrackerMtx;
+		Mutex pageMtx;
+		Mutex uploadMtx;
+		Mutex batchMtx;
 
-		thrd_t           uploadThrd;
-		std::atomic_bool threadRunning{true};
-		cnd_t            cnd;
+		Thread            uploadThrd;
+		std::atomic_bool  threadRunning{true};
+		ConditionVariable cnd;
 
 		Queue<UploadTask>       taskQueue;
 		Vector<LiveUploadBatch> liveBatches;
@@ -149,7 +149,7 @@ namespace toaster::gpu
 			p_out_allocation.mapped = static_cast<uint8 *>(p_page.mappedStart) + p_out_allocation.offset;
 			p_out_allocation.pageId = p_page.id;
 
-			TST_SCOPED_ATOMIC(p_page.activeAllocations, active_allocations);
+			ScopedAtomic active_allocations{p_page.activeAllocations};
 			++active_allocations;
 
 			return true;
@@ -160,7 +160,7 @@ namespace toaster::gpu
 	static auto freeUploadPageAllocation(const UploadContext *p_ctx, StagingPage &p_page, const UploadPageAllocation &p_allocation) -> void
 	{
 		virtual_block_free(p_ctx->allocCtx, p_allocation.allocation);
-		TST_SCOPED_ATOMIC(p_page.activeAllocations, active_allocations);
+		ScopedAtomic active_allocations{p_page.activeAllocations};
 		--active_allocations;
 	}
 
@@ -173,11 +173,11 @@ namespace toaster::gpu
 
 	static auto allocateAcrossPages(UploadContext *p_ctx, uint64 p_size, UploadPageAllocation &p_out_allocation) -> void
 	{
-		mtx_lock(&p_ctx->pageMtx);
+		mutex_lock(p_ctx->pageMtx);
 
 		if (tryAllocate(p_ctx, p_ctx->stagingPages[p_ctx->activePageId], p_size, 16u, p_out_allocation))
 		{
-			mtx_unlock(&p_ctx->pageMtx);
+			mutex_unlock(p_ctx->pageMtx);
 			return;
 		}
 
@@ -185,7 +185,7 @@ namespace toaster::gpu
 		{
 			if (tryAllocate(p_ctx, page, p_size, 16u, p_out_allocation))
 			{
-				mtx_unlock(&p_ctx->pageMtx);
+				mutex_unlock(p_ctx->pageMtx);
 				return;
 			}
 		}
@@ -198,7 +198,7 @@ namespace toaster::gpu
 			if (!tryAllocate(p_ctx, p_ctx->stagingPages[page_id], p_size, 16u, p_out_allocation))
 				TST_PERMA_ASSERT(false);
 
-			mtx_unlock(&p_ctx->pageMtx);
+			mutex_unlock(p_ctx->pageMtx);
 			return;
 		}
 
@@ -208,7 +208,7 @@ namespace toaster::gpu
 			TST_PERMA_ASSERT(false);
 		}
 
-		mtx_unlock(&p_ctx->pageMtx);
+		mutex_unlock(p_ctx->pageMtx);
 	}
 
 	static auto executeBatchSubmission(UploadContext *p_ctx, const Vector<UploadTask> &p_tasks, uint32 p_cmd_index) -> void
@@ -262,17 +262,17 @@ namespace toaster::gpu
 		{
 			StateTracker &tracker{p_ctx->stateTrackers[task.stateTracker]};
 
-			mtx_lock(&tracker.ticketMutex);
+			mutex_lock(tracker.ticketMutex);
 			tracker.timelineTickets.push_back(target_signal_value);
-			mtx_unlock(&tracker.ticketMutex);
+			mutex_unlock(tracker.ticketMutex);
 
-			TST_SCOPED_ATOMIC(tracker.pendingUploads, pending_uploads);
+			ScopedAtomic pending_uploads{tracker.pendingUploads};
 			(void) --pending_uploads;
 		}
 
-		mtx_lock(&p_ctx->batchMtx);
+		mutex_lock(p_ctx->batchMtx);
 		p_ctx->liveBatches.push_back(live_batch);
-		mtx_unlock(&p_ctx->batchMtx);
+		mutex_unlock(p_ctx->batchMtx);
 	}
 
 	static auto __cdecl upload_main(void *p_arg) -> int32
@@ -286,13 +286,13 @@ namespace toaster::gpu
 			Vector<UploadTask> batch_tasks;
 
 			{
-				mtx_lock(&ctx->uploadMtx);
+				mutex_lock(ctx->uploadMtx);
 				while (ctx->taskQueue.empty() && ctx->threadRunning.load(std::memory_order_relaxed))
-					cnd_wait(&ctx->cnd, &ctx->uploadMtx);
+					condition_variable_wait(ctx->cnd, ctx->uploadMtx);
 
 				if (ctx->taskQueue.empty() && !ctx->threadRunning.load(std::memory_order_relaxed))
 				{
-					mtx_unlock(&ctx->uploadMtx);
+					mutex_unlock(ctx->uploadMtx);
 					break;
 				}
 
@@ -301,7 +301,7 @@ namespace toaster::gpu
 					batch_tasks.push_back(ctx->taskQueue.front());
 					ctx->taskQueue.pop();
 				}
-				mtx_unlock(&ctx->uploadMtx);
+				mutex_unlock(ctx->uploadMtx);
 			}
 
 			if (!batch_tasks.empty())
@@ -321,12 +321,12 @@ namespace toaster::gpu
 		ctx->gpuCtx   = p_gpu_ctx;
 		ctx->allocCtx = p_alloc_ctx;
 
-		mtx_init(&ctx->aliveStateTrackerMtx, mtx_plain);
-		mtx_init(&ctx->pageMtx, mtx_plain);
-		mtx_init(&ctx->uploadMtx, mtx_plain);
-		mtx_init(&ctx->batchMtx, mtx_plain);
+		mutex_create(ctx->aliveStateTrackerMtx);
+		mutex_create(ctx->pageMtx);
+		mutex_create(ctx->uploadMtx);
+		mutex_create(ctx->batchMtx);
 
-		cnd_init(&ctx->cnd);
+		condition_variable_create(ctx->cnd);
 
 		ctx->transferTimelineSemaphore = semaphore_create(p_gpu_ctx);
 		ctx->maxAllocationCommandLists = p_desc.maxAllocationCommandLists;
@@ -351,11 +351,7 @@ namespace toaster::gpu
 			p_data->readyCb        = nullptr;
 		});
 
-		if (thrd_create(&ctx->uploadThrd, upload_main, ctx) != thrd_success)
-		{
-			TST_PERMA_ASSERT_MSG(false, "Failed to create upload thread!");
-			return nullptr;
-		}
+		thread_create(ctx->uploadThrd, upload_main, ctx);
 
 		return ctx;
 	}
@@ -363,15 +359,10 @@ namespace toaster::gpu
 	auto upload_ctx_destroy(UploadContext *p_ctx) -> void
 	{
 		p_ctx->threadRunning.store(false, std::memory_order_relaxed);
-		cnd_signal(&p_ctx->cnd);
+		condition_variable_notify_one(p_ctx->cnd);
 
-		int32 _res;
-		thrd_join(p_ctx->uploadThrd, &_res);
-		if (_res != 67)
-		{
-			TST_PERMA_ASSERT_MSG(false, "Thread failed to join");
-		}
-		cnd_destroy(&p_ctx->cnd);
+		thread_join(p_ctx->uploadThrd);
+		condition_variable_destroy(p_ctx->cnd);
 
 		p_ctx->stateTrackers.clear();
 		p_ctx->aliveStateTrackers.clear(); // They are now all dead
@@ -387,10 +378,10 @@ namespace toaster::gpu
 
 		semaphore_destroy(p_ctx->gpuCtx, p_ctx->transferTimelineSemaphore);
 
-		mtx_destroy(&p_ctx->batchMtx);
-		mtx_destroy(&p_ctx->uploadMtx);
-		mtx_destroy(&p_ctx->pageMtx);
-		mtx_destroy(&p_ctx->aliveStateTrackerMtx);
+		mutex_destroy(p_ctx->batchMtx);
+		mutex_destroy(p_ctx->uploadMtx);
+		mutex_destroy(p_ctx->pageMtx);
+		mutex_destroy(p_ctx->aliveStateTrackerMtx);
 
 		delete p_ctx;
 	}
@@ -398,13 +389,13 @@ namespace toaster::gpu
 	auto state_tracker_register(UploadContext *p_ctx, uint32 p_expected_uploads) -> StateTrackerHandle
 	{
 		StateTracker state_tracker{};
-		mtx_init(&state_tracker.ticketMutex, mtx_plain);
+		mutex_create(state_tracker.ticketMutex);
 		state_tracker.pendingUploads = p_expected_uploads;
 		StateTrackerHandle out_handle{p_ctx->stateTrackers.emplace(std::move(state_tracker))};
 
-		mtx_lock(&p_ctx->aliveStateTrackerMtx);
+		mutex_lock(p_ctx->aliveStateTrackerMtx);
 		p_ctx->aliveStateTrackers.push_back(out_handle);
-		mtx_unlock(&p_ctx->aliveStateTrackerMtx);
+		mutex_unlock(p_ctx->aliveStateTrackerMtx);
 
 		return out_handle;
 	}
@@ -413,9 +404,9 @@ namespace toaster::gpu
 	{
 		p_ctx->stateTrackers.destroy(p_state_tracker);
 
-		mtx_lock(&p_ctx->aliveStateTrackerMtx);
+		mutex_lock(p_ctx->aliveStateTrackerMtx);
 		std::erase(p_ctx->aliveStateTrackers, p_state_tracker);
-		mtx_unlock(&p_ctx->aliveStateTrackerMtx);
+		mutex_unlock(p_ctx->aliveStateTrackerMtx);
 	}
 
 	auto state_tracker_register_ready_callback(UploadContext *p_ctx, StateTrackerHandle p_state_tracker, StateTrackerReadyFn p_ready_callback) -> void
@@ -444,7 +435,7 @@ namespace toaster::gpu
 
 			bool all_finished{true};
 
-			mtx_lock(&tracker->ticketMutex);
+			mutex_lock(tracker->ticketMutex);
 
 			// If the tracker has no timeline tickets, it indicates that worker threads have not yet begun an upload on it
 			if (tracker->timelineTickets.empty())
@@ -455,9 +446,9 @@ namespace toaster::gpu
 				all_finished = !std::ranges::any_of(tracker->timelineTickets, [current_value](const uint64 p_ticket)-> bool { return current_value < p_ticket; });
 			}
 
-			mtx_unlock(&tracker->ticketMutex);
+			mutex_unlock(tracker->ticketMutex);
 
-			TST_SCOPED_ATOMIC(tracker->pendingUploads, pending_uploads);
+			ScopedAtomic pending_uploads{tracker->pendingUploads};
 			if (all_finished && pending_uploads.load() == 0u)
 			{
 				if (tracker->readyCb)
@@ -465,9 +456,9 @@ namespace toaster::gpu
 
 				p_ctx->stateTrackers.destroy(p_state_tracker);
 
-				mtx_lock(&p_ctx->aliveStateTrackerMtx);
+				mutex_lock(p_ctx->aliveStateTrackerMtx);
 				std::erase(p_ctx->aliveStateTrackers, p_state_tracker);
-				mtx_unlock(&p_ctx->aliveStateTrackerMtx);
+				mutex_unlock(p_ctx->aliveStateTrackerMtx);
 
 				break;
 			}
@@ -478,8 +469,8 @@ namespace toaster::gpu
 	{
 		const uint64 current_value{semaphore_get_value(p_ctx->gpuCtx, p_ctx->transferTimelineSemaphore)};
 
-		mtx_lock(&p_ctx->batchMtx);
-		mtx_lock(&p_ctx->pageMtx);
+		mutex_lock(p_ctx->batchMtx);
+		mutex_lock(p_ctx->pageMtx);
 
 		for (auto it{p_ctx->liveBatches.begin()}; it != p_ctx->liveBatches.end();)
 		{
@@ -491,8 +482,8 @@ namespace toaster::gpu
 					if (page_it != p_ctx->stagingPages.end())
 					{
 						freeUploadPageAllocation(p_ctx, page_it->second, alloc);
-						TST_SCOPED_ATOMIC(page_it->second.activeAllocations, active_allocations);
 
+						ScopedAtomic active_allocations{page_it->second.activeAllocations};
 						if (active_allocations.load() == 0u && page_it->first != p_ctx->activePageId)
 						{
 							destroyPage(p_ctx, page_it->second);
@@ -506,12 +497,12 @@ namespace toaster::gpu
 			else
 				++it;
 		}
-		mtx_unlock(&p_ctx->pageMtx);
-		mtx_unlock(&p_ctx->batchMtx);
+		mutex_unlock(p_ctx->pageMtx);
+		mutex_unlock(p_ctx->batchMtx);
 
 		Vector<StateTrackerHandle> handles_to_remove;
 
-		mtx_lock(&p_ctx->aliveStateTrackerMtx);
+		mutex_lock(p_ctx->aliveStateTrackerMtx);
 
 		for (auto it{p_ctx->aliveStateTrackers.begin()}; it != p_ctx->aliveStateTrackers.end();)
 		{
@@ -519,7 +510,7 @@ namespace toaster::gpu
 
 			bool all_finished{true};
 
-			mtx_lock(&data.ticketMutex);
+			mutex_lock(data.ticketMutex);
 			// If the tracker has no timeline tickets, it indicates that worker threads have not yet begun an upload on it
 			if (data.timelineTickets.empty())
 				all_finished = false;
@@ -529,9 +520,9 @@ namespace toaster::gpu
 				all_finished = !std::ranges::any_of(data.timelineTickets, [current_value](const uint64 p_ticket)-> bool { return current_value < p_ticket; });
 			}
 
-			mtx_unlock(&data.ticketMutex);
+			mutex_unlock(data.ticketMutex);
 
-			TST_SCOPED_ATOMIC(data.pendingUploads, pending_uploads);
+			ScopedAtomic pending_uploads{data.pendingUploads};
 			if (all_finished && pending_uploads.load() == 0u)
 			{
 				if (data.readyCb)
@@ -543,7 +534,7 @@ namespace toaster::gpu
 			else
 				++it;
 		}
-		mtx_unlock(&p_ctx->aliveStateTrackerMtx);
+		mutex_unlock(p_ctx->aliveStateTrackerMtx);
 
 		if (!handles_to_remove.empty())
 			p_ctx->stateTrackers.destroy_n(handles_to_remove);
@@ -589,10 +580,10 @@ namespace toaster::gpu
 
 		upload_task.stateTracker = p_state_tracker;
 
-		mtx_lock(&p_ctx->uploadMtx);
+		mutex_lock(p_ctx->uploadMtx);
 		p_ctx->taskQueue.push(upload_task);
-		cnd_signal(&p_ctx->cnd);
-		mtx_unlock(&p_ctx->uploadMtx);
+		condition_variable_notify_one(p_ctx->cnd);
+		mutex_unlock(p_ctx->uploadMtx);
 	}
 
 	auto upload_data_to_textures(UploadContext *    p_ctx, InitialiserList<const TextureHandle> p_dst_textures, InitialiserList<const TextureUploadDesc> p_upload_descs,
@@ -634,10 +625,10 @@ namespace toaster::gpu
 
 		upload_task.stateTracker = p_state_tracker;
 
-		mtx_lock(&p_ctx->uploadMtx);
+		mutex_lock(p_ctx->uploadMtx);
 		p_ctx->taskQueue.push(upload_task);
-		cnd_signal(&p_ctx->cnd);
-		mtx_unlock(&p_ctx->uploadMtx);
+		condition_variable_notify_one(p_ctx->cnd);
+		mutex_unlock(p_ctx->uploadMtx);
 	}
 
 	auto _get_transfer_timeline_semaphore(const UploadContext *p_ctx) -> SemaphoreHandle

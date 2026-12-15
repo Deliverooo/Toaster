@@ -1,10 +1,9 @@
 #include "toast_gpu/frame.hpp"
 #include "toast_gpu/api.hpp"
 
-#include <mutex>
-#include <threads.h>
 #include <variant>
 
+#include "toast_lib/concurrency.hpp"
 #include "toast_lib/toast_assert.hpp"
 
 namespace toaster::gpu
@@ -53,7 +52,7 @@ namespace toaster::gpu
 		Vector<uint64>       graphicsTimelineValues;
 
 		Vector<DeferredDeletion> deferredDeletions;
-		mtx_t                    deferredDeletionMutex;
+		Mutex                    deferredDeletionMutex;
 	};
 
 	static auto delete_deferred_deletion(FrameContext *p_ctx, DeferredDeletion &p_dd) -> void
@@ -94,7 +93,7 @@ namespace toaster::gpu
 	{
 		FrameContext *ctx{new FrameContext{}};
 
-		mtx_init(&ctx->deferredDeletionMutex, mtx_plain);
+		mutex_create(ctx->deferredDeletionMutex);
 
 		ctx->gpuCtx            = p_gpu_ctx;
 		ctx->maxFramesInFlight = p_desc.maxFramesInFlight;
@@ -117,7 +116,7 @@ namespace toaster::gpu
 
 		semaphore_destroy(p_ctx->gpuCtx, p_ctx->graphicsTimelineSemaphore);
 
-		mtx_destroy(&p_ctx->deferredDeletionMutex);
+		mutex_destroy(p_ctx->deferredDeletionMutex);
 
 		delete p_ctx;
 	}
@@ -147,7 +146,7 @@ namespace toaster::gpu
 	{
 		const uint64 current_value{get_graphics_timeline_semaphore_current_value(p_ctx)};
 
-		mtx_lock(&p_ctx->deferredDeletionMutex);
+		mutex_lock(p_ctx->deferredDeletionMutex);
 		for (auto it{p_ctx->deferredDeletions.begin()}; it != p_ctx->deferredDeletions.end();)
 		{
 			if (current_value >= it->graphicsTimelineValue)
@@ -158,7 +157,7 @@ namespace toaster::gpu
 			else
 				++it;
 		}
-		mtx_unlock(&p_ctx->deferredDeletionMutex);
+		mutex_unlock(p_ctx->deferredDeletionMutex);
 	}
 
 	auto submit_and_present(FrameContext *p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_command_list) -> bool
@@ -192,24 +191,24 @@ namespace toaster::gpu
 
 	auto defer_buffer_deletion_n(FrameContext *p_ctx, InitialiserList<const BufferHandle> p_buffers) -> void
 	{
-		mtx_lock(&p_ctx->deferredDeletionMutex);
+		mutex_lock(p_ctx->deferredDeletionMutex);
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .handles = Vector<BufferHandle>{p_buffers.begin(), p_buffers.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
 												  .type = DeferredDeletion::EDeferredDeletionType::eBuffer
 											  });
-		mtx_unlock(&p_ctx->deferredDeletionMutex);
+		mutex_unlock(p_ctx->deferredDeletionMutex);
 	}
 
 	auto defer_texture_deletion_n(FrameContext *p_ctx, InitialiserList<const TextureHandle> p_textures) -> void
 	{
-		mtx_lock(&p_ctx->deferredDeletionMutex);
+		mutex_lock(p_ctx->deferredDeletionMutex);
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .handles = Vector<TextureHandle>{p_textures.begin(), p_textures.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
 												  .type = DeferredDeletion::EDeferredDeletionType::eTexture
 											  });
-		mtx_unlock(&p_ctx->deferredDeletionMutex);
+		mutex_unlock(p_ctx->deferredDeletionMutex);
 	}
 
 	auto defer_buffer_heap_slot_freeing_n(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_buffer_slots) -> void
@@ -218,14 +217,14 @@ namespace toaster::gpu
 		for (const uint32 slot: p_buffer_slots) TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid buffer heap slot");
 		#endif
 
-		mtx_lock(&p_ctx->deferredDeletionMutex);
+		mutex_lock(p_ctx->deferredDeletionMutex);
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .heapSlots = Vector<uint32>{p_buffer_slots.begin(), p_buffer_slots.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
 												  .descriptorHeap = p_resource_heap,
 												  .type = DeferredDeletion::EDeferredDeletionType::eBufferHeapSlot
 											  });
-		mtx_unlock(&p_ctx->deferredDeletionMutex);
+		mutex_unlock(p_ctx->deferredDeletionMutex);
 	}
 
 	auto defer_texture_heap_slot_freeing_n(FrameContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_texture_slots) -> void
@@ -234,14 +233,14 @@ namespace toaster::gpu
 		for (const uint32 slot: p_texture_slots) TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid texture heap slot");
 		#endif
 
-		mtx_lock(&p_ctx->deferredDeletionMutex);
+		mutex_lock(p_ctx->deferredDeletionMutex);
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .heapSlots = Vector<uint32>{p_texture_slots.begin(), p_texture_slots.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
 												  .descriptorHeap = p_resource_heap,
 												  .type = DeferredDeletion::EDeferredDeletionType::eTextureHeapSlot
 											  });
-		mtx_unlock(&p_ctx->deferredDeletionMutex);
+		mutex_unlock(p_ctx->deferredDeletionMutex);
 	}
 
 	auto defer_sampler_Heap_slot_freeing_n(FrameContext *p_ctx, SamplerDescriptorHeapHandle p_sampler_heap, InitialiserList<const uint32> p_sampler_slots) -> void
@@ -250,13 +249,13 @@ namespace toaster::gpu
 		for (const uint32 slot: p_sampler_slots) TST_ASSERT_MSG(slot != UINT32_MAX, "Attempted to defer deletion of invalid sampler heap slot");
 		#endif
 
-		mtx_lock(&p_ctx->deferredDeletionMutex);
+		mutex_lock(p_ctx->deferredDeletionMutex);
 		p_ctx->deferredDeletions.emplace_back(DeferredDeletion{
 												  .heapSlots = Vector<uint32>{p_sampler_slots.begin(), p_sampler_slots.end()},
 												  .graphicsTimelineValue = p_ctx->graphicsTimelineCounter.load(std::memory_order_relaxed),
 												  .descriptorHeap = p_sampler_heap,
 												  .type = DeferredDeletion::EDeferredDeletionType::eSamplerHeapSlot
 											  });
-		mtx_unlock(&p_ctx->deferredDeletionMutex);
+		mutex_unlock(p_ctx->deferredDeletionMutex);
 	}
 }

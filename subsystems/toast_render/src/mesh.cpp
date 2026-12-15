@@ -41,7 +41,7 @@ namespace toaster::rnd
 
 		MeshManagerDesc desc;
 
-		mtx_t pageMtx; // Because all of these operations are called at the same time, I only need one mutex.
+		Mutex pageMtx; // Because all of these operations are called at the same time, I only need one mutex.
 
 		PageAllocator vertexPager;
 		PageAllocator meshletPager;
@@ -88,7 +88,7 @@ namespace toaster::rnd
 			p_out_allocation->pageId   = p_page->id;
 			p_out_allocation->heapSlot = p_page->heapSlot;
 
-			TST_SCOPED_ATOMIC(p_page->activeAllocations, active_allocations);
+			ScopedAtomic active_allocations{p_page->activeAllocations};
 			++active_allocations;
 
 			return true;
@@ -129,8 +129,7 @@ namespace toaster::rnd
 		virtual_block_free(p_mngr->desc.allocCtx, p_allocation->allocation);
 
 		{
-			TST_SCOPED_ATOMIC(page.activeAllocations, active_allocations);
-
+			ScopedAtomic active_allocations{page.activeAllocations};
 			if (active_allocations.fetch_sub(1u) == 0u && p_allocation->pageId != p_allocator->activePageId)
 				_page_allocator_destroy_page(p_mngr, p_allocator, &page);
 		}
@@ -187,7 +186,7 @@ namespace toaster::rnd
 	{
 		const auto mngr{new MeshManager{.desc = p_desc}};
 
-		mtx_init(&mngr->pageMtx, mtx_plain);
+		mutex_create(mngr->pageMtx);
 
 		page_allocator_create(mngr, &mngr->vertexPager, MeshManager::vertexPageSize);
 		page_allocator_create(mngr, &mngr->meshletPager, MeshManager::meshletPageSize);
@@ -208,7 +207,7 @@ namespace toaster::rnd
 
 			// TODO: Freeing these allocations should be deferred (while under the mutex lock in the local deferred scope)
 
-			mtx_lock(&mngr->pageMtx);
+			mutex_lock(mngr->pageMtx);
 
 			// If you just used static_mesh_register, you won't have allocated anything.
 			if (p_data->vertexBufferAllocation.allocation)
@@ -220,7 +219,7 @@ namespace toaster::rnd
 			if (p_data->meshletTriangleBufferAllocation.allocation)
 				page_allocator_free_page_allocation(mngr, &mngr->meshletTrianglePager, &p_data->meshletTriangleBufferAllocation);
 
-			mtx_unlock(&mngr->pageMtx);
+			mutex_unlock(mngr->pageMtx);
 		});
 
 		return mngr;
@@ -243,7 +242,7 @@ namespace toaster::rnd
 		page_allocator_destroy(p_mngr, &p_mngr->meshletVertexPager);
 		page_allocator_destroy(p_mngr, &p_mngr->meshletTrianglePager);
 
-		mtx_destroy(&p_mngr->pageMtx);
+		mutex_destroy(p_mngr->pageMtx);
 
 		delete p_mngr;
 	}

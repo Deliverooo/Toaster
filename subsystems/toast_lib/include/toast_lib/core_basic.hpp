@@ -11,6 +11,6 @@
 #include "string.hpp"
 #include "system_types.h"
 #include "toast_assert.hpp"
-#include "util_defines.h"
+#include "util_defines.hpp"
 #include "vector.hpp"
 

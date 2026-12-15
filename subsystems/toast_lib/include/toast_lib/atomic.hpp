@@ -4,7 +4,8 @@
 
 namespace toaster
 {
-	#define TST_ALIGN_ATOMIC(__type) alignas(std::atomic_ref<__type>::required_alignment) __type
+	template<typename Type>
+	using ScopedAtomic = std::atomic_ref<Type>;
 
-	#define TST_SCOPED_ATOMIC(__var, __name) std::atomic_ref<decltype(__var)> __name{__var}
+	#define TST_ALIGN_ATOMIC(__type) alignas(std::atomic_ref<__type>::required_alignment) __type
 }

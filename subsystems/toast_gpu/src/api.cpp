@@ -2,14 +2,16 @@
 
 #include <algorithm>
 #include <ranges>
-#include <threads.h>
 
+#include "toast_lib/concurrency.hpp"
 #include "toast_lib/core_basic.hpp"
 #include "toast_lib/freelist_allocator.hpp"
 #include "toast_lib/pool.hpp"
 
-#include <volk.h>
 #include <vk_mem_alloc.h>
+#include <volk.h>
+
+#include "toast_lib/atomic.hpp"
 
 #if 0
 #include <tracy/Tracy.hpp>
@@ -22,8 +24,8 @@ namespace toaster::gpu
 {
 	struct ResourceDescriptorHeap
 	{
-		mtx_t bufferSlotMutex;
-		mtx_t imageSlotMutex;
+		Mutex bufferSlotMutex;
+		Mutex imageSlotMutex;
 
 		VkBindHeapInfoEXT bindInfo; // Very useful to cache because this doesn't change after the heap is created
 
@@ -45,7 +47,7 @@ namespace toaster::gpu
 
 	struct SamplerDescriptorHeap
 	{
-		mtx_t samplerSlotMutex;
+		Mutex samplerSlotMutex;
 
 		VkBindHeapInfoEXT bindInfo; // Very useful to cache because this doesn't change after the heap is created
 
@@ -116,8 +118,8 @@ namespace toaster::gpu
 		VkImageView   imageView{nullptr}; // Not necessary unless the texture is a render target
 		VmaAllocation allocation{nullptr};
 
-		TextureDesc           desc{}; // Useful
-		EInternalTextureFlags flags{0u};
+		TextureDesc                             desc{};    // Useful
+		TST_ALIGN_ATOMIC(EInternalTextureFlags) flags{0u}; // Prevents null registering from being reordered
 	};
 
 	struct Surface
@@ -177,7 +179,7 @@ namespace toaster::gpu
 		// Per queue things
 		TST_EARRAY(uint32, EQueueType)        queueFamilyIndices;
 		TST_EARRAY(VkQueue, EQueueType)       queues;
-		TST_EARRAY(mtx_t, EQueueType)         queueMutexes;
+		TST_EARRAY(Mutex, EQueueType)         queueMutexes;
 		TST_EARRAY(VkCommandPool, EQueueType) transientPools; // Used for allocating command buffers for image layout transitions
 
 		// These numbers are chosen completely arbitrarily...
@@ -193,11 +195,11 @@ namespace toaster::gpu
 		FixedPool<Shader, 32u, 16u>               shaders;           // 512
 
 		Vector<TextureHandle> undefinedTextures; // All the textures that are in the undefined format and are awaiting a layout transition
-		mtx_t                 undefinedTexturesMutex;
+		Mutex                 undefinedTexturesMutex;
 
 		// Command pool pooling...
 		Vector<CommandAllocatorHandle> freeCommandAllocators;
-		mtx_t                          freeCommandAllocatorMtx;
+		Mutex                          freeCommandAllocatorMtx;
 
 		uint32 maxConcurrentSwapchainWorkloads{3u};
 		uint32 subgroupSize{32u};
@@ -950,9 +952,9 @@ namespace toaster::gpu
 		ctx->maxConcurrentSwapchainWorkloads = p_desc.maxConcurrentSwapchainWorkloads;
 
 		for (uint32 i{0u}; i < c_queueCount; ++i)
-			mtx_init(&ctx->queueMutexes[i], mtx_plain);
-		mtx_init(&ctx->undefinedTexturesMutex, mtx_plain);
-		mtx_init(&ctx->freeCommandAllocatorMtx, mtx_plain);
+			mutex_create(ctx->queueMutexes[i]);
+		mutex_create(ctx->undefinedTexturesMutex);
+		mutex_create(ctx->freeCommandAllocatorMtx);
 
 		volkInitialize(); // Load vkGetInstanceProcAddress from the dll
 
@@ -1502,8 +1504,8 @@ namespace toaster::gpu
 				const auto ctx{static_cast<GPUContext *>(p_ctx)};
 
 				vmaDestroyBuffer(ctx->allocator, p_data->heapBuffer, p_data->heapAllocation);
-				mtx_destroy(&p_data->imageSlotMutex);
-				mtx_destroy(&p_data->bufferSlotMutex);
+				mutex_destroy(p_data->imageSlotMutex);
+				mutex_destroy(p_data->bufferSlotMutex);
 
 				p_data->heapBuffer       = nullptr;
 				p_data->heapAllocation   = nullptr;
@@ -1516,7 +1518,7 @@ namespace toaster::gpu
 				const auto ctx{static_cast<GPUContext *>(p_ctx)};
 
 				vmaDestroyBuffer(ctx->allocator, p_data->heapBuffer, p_data->heapAllocation);
-				mtx_destroy(&p_data->samplerSlotMutex);
+				mutex_destroy(p_data->samplerSlotMutex);
 
 				p_data->heapBuffer       = nullptr;
 				p_data->heapAllocation   = nullptr;
@@ -1554,7 +1556,8 @@ namespace toaster::gpu
 				if (p_data->imageView)
 					vkDestroyImageView(ctx->logicalDevice, p_data->imageView, &ctx->allocatorCallbacks);
 
-				if (!(p_data->flags & EInternalTextureFlagBits::eSwapchainImage) && p_data->image && p_data->allocation)
+				const ScopedAtomic flags{p_data->flags};
+				if (!(flags.load() & EInternalTextureFlagBits::eSwapchainImage) && p_data->image && p_data->allocation)
 					vmaDestroyImage(ctx->allocator, p_data->image, p_data->allocation);
 
 				p_data->image      = nullptr;
@@ -1637,9 +1640,9 @@ namespace toaster::gpu
 		vkDestroyInstance(p_ctx->vulkanInstance, &p_ctx->allocatorCallbacks);
 
 		for (uint32 i{0u}; i < c_queueCount; ++i)
-			mtx_destroy(&p_ctx->queueMutexes[i]);
-		mtx_destroy(&p_ctx->undefinedTexturesMutex);
-		mtx_destroy(&p_ctx->freeCommandAllocatorMtx);
+			mutex_destroy(p_ctx->queueMutexes[i]);
+		mutex_destroy(p_ctx->undefinedTexturesMutex);
+		mutex_destroy(p_ctx->freeCommandAllocatorMtx);
 
 		delete p_ctx;
 	}
@@ -1672,18 +1675,18 @@ namespace toaster::gpu
 
 	auto cmd_allocator_get_or_create(GPUContext *p_ctx, EQueueType p_queue_type) -> CommandAllocatorHandle
 	{
-		mtx_lock(&p_ctx->freeCommandAllocatorMtx);
+		mutex_lock(p_ctx->freeCommandAllocatorMtx);
 		auto &free_allocators{p_ctx->freeCommandAllocators};
 		if (!free_allocators.empty())
 		{
 			CommandAllocatorHandle cmd_allocator{free_allocators.back()};
 			free_allocators.pop_back();
 
-			mtx_unlock(&p_ctx->freeCommandAllocatorMtx);
+			mutex_unlock(p_ctx->freeCommandAllocatorMtx);
 
 			return cmd_allocator;
 		}
-		mtx_unlock(&p_ctx->freeCommandAllocatorMtx);
+		mutex_unlock(p_ctx->freeCommandAllocatorMtx);
 
 		VkCommandPoolCreateInfo command_pool_create_info{};
 		command_pool_create_info.sType            = STYPE(COMMAND_POOL_CREATE_INFO);
@@ -1706,9 +1709,9 @@ namespace toaster::gpu
 		TST_ASSERT_MSG(cmd_allocator->allocatedSecondaryLists.empty(),
 					   "Attempted to call cmd_allocator_destroy on command allocator: {} before freeing all of it's secondary command lists", p_cmd_allocator);
 
-		mtx_lock(&p_ctx->freeCommandAllocatorMtx);
+		mutex_lock(p_ctx->freeCommandAllocatorMtx);
 		p_ctx->freeCommandAllocators.push_back(p_cmd_allocator);
-		mtx_unlock(&p_ctx->freeCommandAllocatorMtx);
+		mutex_unlock(p_ctx->freeCommandAllocatorMtx);
 	}
 
 	auto cmd_allocator_evict(GPUContext *p_ctx, CommandAllocatorHandle p_cmd_allocator) -> void
@@ -1918,11 +1921,11 @@ namespace toaster::gpu
 
 	static auto get_pending_image_memory_barriers(GPUContext *p_ctx, EQueueType p_queue_type) -> VkCommandBuffer
 	{
-		mtx_lock(&p_ctx->undefinedTexturesMutex);
+		mutex_lock(p_ctx->undefinedTexturesMutex);
 
 		if (p_ctx->undefinedTextures.empty()) // CORRECTION: Transfer queues can perform layout transitions...
 		{
-			mtx_unlock(&p_ctx->undefinedTexturesMutex);
+			mutex_unlock(p_ctx->undefinedTexturesMutex);
 			return nullptr;
 		}
 
@@ -1955,7 +1958,7 @@ namespace toaster::gpu
 		// I forgot to clear this. I only realised when my RAM maxed out.
 		p_ctx->undefinedTextures.clear();
 
-		mtx_unlock(&p_ctx->undefinedTexturesMutex);
+		mutex_unlock(p_ctx->undefinedTexturesMutex);
 
 		VkDependencyInfo dependency_info{};
 		dependency_info.sType                    = STYPE(DEPENDENCY_INFO);
@@ -2041,9 +2044,9 @@ namespace toaster::gpu
 
 		VkQueue queue{p_ctx->queues[static_cast<uint32>(p_queue_type)]};
 
-		mtx_lock(&p_ctx->queueMutexes[static_cast<uint32>(p_queue_type)]); // Lock for the submit
+		mutex_lock(p_ctx->queueMutexes[static_cast<uint32>(p_queue_type)]); // Lock for the submit
 		vkQueueSubmit2(queue, 1u, &submit_info, nullptr);
-		mtx_unlock(&p_ctx->queueMutexes[static_cast<uint32>(p_queue_type)]);
+		mutex_unlock(p_ctx->queueMutexes[static_cast<uint32>(p_queue_type)]);
 	}
 
 	auto queue_submit(GPUContext *                               p_ctx, EQueueType p_queue_type, InitialiserList<const CommandListHandle> p_cmd_lists,
@@ -2880,8 +2883,8 @@ namespace toaster::gpu
 
 		ResourceDescriptorHeap resource_heap{};
 
-		mtx_init(&resource_heap.bufferSlotMutex, mtx_plain);
-		mtx_init(&resource_heap.imageSlotMutex, mtx_plain);
+		mutex_create(resource_heap.bufferSlotMutex);
+		mutex_create(resource_heap.imageSlotMutex);
 
 		resource_heap.bufferSlotAllocator.capacity = p_desc.maxBufferDescriptors;
 		resource_heap.imageSlotAllocator.capacity  = p_desc.maxImageDescriptors;
@@ -2941,7 +2944,7 @@ namespace toaster::gpu
 
 		SamplerDescriptorHeap sampler_heap{};
 
-		mtx_init(&sampler_heap.samplerSlotMutex, mtx_plain);
+		mutex_create(sampler_heap.samplerSlotMutex);
 		sampler_heap.samplerSlotAllocator.capacity = p_desc.maxSamplerDescriptors;
 
 		sampler_heap.samplerDescriptorSize = TST_ALIGN(heap_props.samplerDescriptorSize, heap_props.samplerDescriptorAlignment);
@@ -3001,9 +3004,9 @@ namespace toaster::gpu
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.bufferSlotMutex);
+		mutex_lock(resource_heap.bufferSlotMutex);
 		const uint32 slot{resource_heap.bufferSlotAllocator.alloc_slot()};
-		mtx_unlock(&resource_heap.bufferSlotMutex);
+		mutex_unlock(resource_heap.bufferSlotMutex);
 
 		return slot;
 	}
@@ -3012,18 +3015,18 @@ namespace toaster::gpu
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.bufferSlotMutex);
+		mutex_lock(resource_heap.bufferSlotMutex);
 		resource_heap.bufferSlotAllocator.alloc_slots(p_out_heap_slots);
-		mtx_unlock(&resource_heap.bufferSlotMutex);
+		mutex_unlock(resource_heap.bufferSlotMutex);
 	}
 
 	auto resource_descriptor_heap_alloc_texture_slot(GPUContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap) -> uint32
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.imageSlotMutex);
+		mutex_lock(resource_heap.imageSlotMutex);
 		const uint32 slot{resource_heap.imageSlotAllocator.alloc_slot()};
-		mtx_unlock(&resource_heap.imageSlotMutex);
+		mutex_unlock(resource_heap.imageSlotMutex);
 
 		return get_texture_base_heap_slot(resource_heap, slot);
 	}
@@ -3032,7 +3035,7 @@ namespace toaster::gpu
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.imageSlotMutex);
+		mutex_lock(resource_heap.imageSlotMutex);
 
 		// Allocate the slots
 		resource_heap.imageSlotAllocator.alloc_slots(p_out_heap_slots);
@@ -3041,16 +3044,16 @@ namespace toaster::gpu
 		for (uint32 &slot: p_out_heap_slots)
 			slot = get_texture_base_heap_slot(resource_heap, slot);
 
-		mtx_unlock(&resource_heap.imageSlotMutex);
+		mutex_unlock(resource_heap.imageSlotMutex);
 	}
 
 	auto sampler_descriptor_heap_alloc_sampler_slot(GPUContext *p_ctx, SamplerDescriptorHeapHandle p_sampler_heap) -> uint32
 	{
 		SamplerDescriptorHeap &sampler_heap{p_ctx->samplerHeaps[p_sampler_heap]};
 
-		mtx_lock(&sampler_heap.samplerSlotMutex);
+		mutex_lock(sampler_heap.samplerSlotMutex);
 		const uint32 slot{sampler_heap.samplerSlotAllocator.alloc_slot()};
-		mtx_unlock(&sampler_heap.samplerSlotMutex);
+		mutex_unlock(sampler_heap.samplerSlotMutex);
 
 		return slot;
 	}
@@ -3059,67 +3062,67 @@ namespace toaster::gpu
 	{
 		SamplerDescriptorHeap &sampler_heap{p_ctx->samplerHeaps[p_sampler_heap]};
 
-		mtx_lock(&sampler_heap.samplerSlotMutex);
+		mutex_lock(sampler_heap.samplerSlotMutex);
 		sampler_heap.samplerSlotAllocator.alloc_slots(p_out_heap_slots);
-		mtx_unlock(&sampler_heap.samplerSlotMutex);
+		mutex_unlock(sampler_heap.samplerSlotMutex);
 	}
 
 	auto resource_descriptor_heap_free_buffer_slot(GPUContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, uint32 p_heap_slot) -> void
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.bufferSlotMutex);
+		mutex_lock(resource_heap.bufferSlotMutex);
 		resource_heap.bufferSlotAllocator.free_slot(p_heap_slot);
-		mtx_unlock(&resource_heap.bufferSlotMutex);
+		mutex_unlock(resource_heap.bufferSlotMutex);
 	}
 
 	auto resource_descriptor_heap_free_buffer_slots(GPUContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_heap_slots) -> void
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.bufferSlotMutex);
+		mutex_lock(resource_heap.bufferSlotMutex);
 		resource_heap.bufferSlotAllocator.free_slots(p_heap_slots);
-		mtx_unlock(&resource_heap.bufferSlotMutex);
+		mutex_unlock(resource_heap.bufferSlotMutex);
 	}
 
 	auto resource_descriptor_heap_free_texture_slot(GPUContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, uint32 p_heap_slot) -> void
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.imageSlotMutex);
+		mutex_lock(resource_heap.imageSlotMutex);
 		resource_heap.imageSlotAllocator.free_slot(p_heap_slot);
-		mtx_unlock(&resource_heap.imageSlotMutex);
+		mutex_unlock(resource_heap.imageSlotMutex);
 	}
 
 	auto resource_descriptor_heap_free_texture_slots(GPUContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, InitialiserList<const uint32> p_heap_slots) -> void
 	{
 		ResourceDescriptorHeap &resource_heap{p_ctx->resourceHeaps[p_resource_heap]};
 
-		mtx_lock(&resource_heap.imageSlotMutex);
+		mutex_lock(resource_heap.imageSlotMutex);
 
 		resource_heap.imageSlotAllocator.free_slots_fn(p_heap_slots, [&resource_heap](const uint32 p_slot) -> uint32
 		{
 			return get_segment_relative_texture_heap_slot(resource_heap, p_slot);
 		});
-		mtx_unlock(&resource_heap.imageSlotMutex);
+		mutex_unlock(resource_heap.imageSlotMutex);
 	}
 
 	auto sampler_descriptor_heap_free_sampler_slot(GPUContext *p_ctx, SamplerDescriptorHeapHandle p_sampler_heap, uint32 p_heap_slot) -> void
 	{
 		SamplerDescriptorHeap &sampler_heap{p_ctx->samplerHeaps[p_sampler_heap]};
 
-		mtx_lock(&sampler_heap.samplerSlotMutex);
+		mutex_lock(sampler_heap.samplerSlotMutex);
 		sampler_heap.samplerSlotAllocator.free_slot(p_heap_slot);
-		mtx_unlock(&sampler_heap.samplerSlotMutex);
+		mutex_unlock(sampler_heap.samplerSlotMutex);
 	}
 
 	auto sampler_descriptor_heap_free_sampler_slots(GPUContext *p_ctx, SamplerDescriptorHeapHandle p_sampler_heap, InitialiserList<const uint32> p_heap_slots) -> void
 	{
 		SamplerDescriptorHeap &sampler_heap{p_ctx->samplerHeaps[p_sampler_heap]};
 
-		mtx_lock(&sampler_heap.samplerSlotMutex);
+		mutex_lock(sampler_heap.samplerSlotMutex);
 		sampler_heap.samplerSlotAllocator.free_slots(p_heap_slots);
-		mtx_unlock(&sampler_heap.samplerSlotMutex);
+		mutex_unlock(sampler_heap.samplerSlotMutex);
 	}
 
 	auto resource_descriptor_heap_write_buffer(GPUContext *p_ctx, ResourceDescriptorHeapHandle p_resource_heap, uint32 p_heap_slot, BufferHandle p_buffer) -> void
@@ -3680,9 +3683,9 @@ namespace toaster::gpu
 
 	auto _get_num_undefined_textures(GPUContext *p_ctx) -> uint64
 	{
-		mtx_lock(&p_ctx->undefinedTexturesMutex);
+		mutex_lock(p_ctx->undefinedTexturesMutex);
 		const uint64 count{p_ctx->undefinedTextures.size()};
-		mtx_unlock(&p_ctx->undefinedTexturesMutex);
+		mutex_unlock(p_ctx->undefinedTexturesMutex);
 		return count;
 	}
 
@@ -3703,19 +3706,19 @@ namespace toaster::gpu
 	{
 		p_ctx->textures.destroy(p_texture);
 
-		mtx_lock(&p_ctx->undefinedTexturesMutex);
+		mutex_lock(p_ctx->undefinedTexturesMutex);
 		std::erase(p_ctx->undefinedTextures, p_texture);
-		mtx_unlock(&p_ctx->undefinedTexturesMutex);
+		mutex_unlock(p_ctx->undefinedTexturesMutex);
 	}
 
 	auto texture_destroy_n(GPUContext *p_ctx, InitialiserList<const TextureHandle> p_textures) -> void
 	{
 		p_ctx->textures.destroy_n(p_textures);
 
-		mtx_lock(&p_ctx->undefinedTexturesMutex);
+		mutex_lock(p_ctx->undefinedTexturesMutex);
 		for (const TextureHandle texture: p_textures)
 			std::erase(p_ctx->undefinedTextures, texture);
-		mtx_unlock(&p_ctx->undefinedTexturesMutex);
+		mutex_unlock(p_ctx->undefinedTexturesMutex);
 	}
 
 	auto texture_register_null(GPUContext *p_ctx) -> TextureHandle
@@ -3731,8 +3734,10 @@ namespace toaster::gpu
 
 	auto texture_create_into(GPUContext *p_ctx, TextureHandle p_dst_texture, const TextureDesc &p_desc) -> void
 	{
-		Texture &texture{p_ctx->textures[p_dst_texture]};
-		TST_PERMA_ASSERT_MSG((texture.flags & EInternalTextureFlagBits::eNullRegistered), "Attempted to create into a texture that already 'exists'");
+		Texture &                   texture{p_ctx->textures[p_dst_texture]};
+		ScopedAtomic                atomic_flags{texture.flags};
+		const EInternalTextureFlags current_flags{atomic_flags.load()};
+		TST_PERMA_ASSERT_MSG((current_flags & EInternalTextureFlagBits::eNullRegistered), "Attempted to create into a texture that already 'exists'");
 
 		texture.desc = p_desc;
 
@@ -3800,11 +3805,11 @@ namespace toaster::gpu
 		}
 
 		// Remove the null registered flag because the texture is now valid for use
-		texture.flags &= ~EInternalTextureFlagBits::eNullRegistered;
+		atomic_flags.store(current_flags & ~EInternalTextureFlagBits::eNullRegistered);
 
-		mtx_lock(&p_ctx->undefinedTexturesMutex);
+		mutex_lock(p_ctx->undefinedTexturesMutex);
 		p_ctx->undefinedTextures.push_back(p_dst_texture);
-		mtx_unlock(&p_ctx->undefinedTexturesMutex);
+		mutex_unlock(p_ctx->undefinedTexturesMutex);
 	}
 
 	auto texture_create_into_n(GPUContext *p_ctx, InitialiserList<const TextureDesc> p_descs, std::span<TextureHandle> p_dst_textures) -> void
@@ -3833,6 +3838,10 @@ namespace toaster::gpu
 
 		p_ctx->textures.for_each(p_dst_textures, [p_ctx, &p_descs, &image_create_info, &allocation_create_info](Texture &p_texture, uint32 p_index) -> void
 		{
+			ScopedAtomic                atomic_flags{p_texture.flags};
+			const EInternalTextureFlags current_flags{atomic_flags.load()};
+			TST_PERMA_ASSERT_MSG((current_flags & EInternalTextureFlagBits::eNullRegistered), "Attempted to create into a texture that already 'exists'");
+
 			const TextureDesc &desc{(p_texture.desc = p_descs[p_index])};
 
 			const VkImageType           image_type{get_vk_image_type(desc.type)};
@@ -3880,12 +3889,12 @@ namespace toaster::gpu
 			}
 
 			// Remove the null registered flag because the texture is now valid for use
-			p_texture.flags &= ~EInternalTextureFlagBits::eNullRegistered;
+			atomic_flags.store(current_flags & ~EInternalTextureFlagBits::eNullRegistered);
 		});
 
-		mtx_lock(&p_ctx->undefinedTexturesMutex);
+		mutex_lock(p_ctx->undefinedTexturesMutex);
 		p_ctx->undefinedTextures.insert(p_ctx->undefinedTextures.end(), p_dst_textures.begin(), p_dst_textures.end());
-		mtx_unlock(&p_ctx->undefinedTexturesMutex);
+		mutex_unlock(p_ctx->undefinedTexturesMutex);
 	}
 
 	auto texture_get_desc(GPUContext *p_ctx, TextureHandle p_texture) -> const TextureDesc &
