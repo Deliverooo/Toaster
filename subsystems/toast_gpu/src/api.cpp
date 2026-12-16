@@ -1654,7 +1654,7 @@ namespace toaster::gpu
 
 	auto wait_queue_idle(const GPUContext *p_ctx, EQueueType p_queue_type) -> void
 	{
-		VkQueue queue{p_ctx->queues[static_cast<uint32>(p_queue_type)]};
+		VkQueue queue{p_ctx->queues[p_queue_type]};
 		vkQueueWaitIdle(queue);
 	}
 
@@ -1969,7 +1969,7 @@ namespace toaster::gpu
 		dependency_info.memoryBarrierCount       = 0u;
 
 		// This command buffer will only live for this function call. So it is allocated using one of the transient pools
-		VkCommandPool command_pool{p_ctx->transientPools[static_cast<uint32>(p_queue_type)]};
+		VkCommandPool command_pool{p_ctx->transientPools[p_queue_type]};
 
 		VkCommandBufferAllocateInfo command_buffer_alloc_info{};
 		command_buffer_alloc_info.sType              = STYPE(COMMAND_BUFFER_ALLOCATE_INFO);
@@ -2042,11 +2042,14 @@ namespace toaster::gpu
 		submit_info.commandBufferInfoCount   = static_cast<uint32>(command_buffer_submit_infos.size());
 		submit_info.pCommandBufferInfos      = command_buffer_submit_infos.data();
 
-		VkQueue queue{p_ctx->queues[static_cast<uint32>(p_queue_type)]};
+		const VkQueue queue{p_ctx->queues[p_queue_type]};
 
-		mutex_lock(p_ctx->queueMutexes[static_cast<uint32>(p_queue_type)]); // Lock for the submit
-		vkQueueSubmit2(queue, 1u, &submit_info, nullptr);
-		mutex_unlock(p_ctx->queueMutexes[static_cast<uint32>(p_queue_type)]);
+		mutex_lock(p_ctx->queueMutexes[p_queue_type]); // Lock for the submit
+		const VkResult result{vkQueueSubmit2(queue, 1u, &submit_info, nullptr)};
+		mutex_unlock(p_ctx->queueMutexes[p_queue_type]);
+
+		if (result != VK_SUCCESS)
+			TST_LOG_ERROR("Failed to submit to {} queue", to_string(p_queue_type));
 	}
 
 	auto queue_submit(GPUContext *                               p_ctx, EQueueType p_queue_type, InitialiserList<const CommandListHandle> p_cmd_lists,
@@ -3734,12 +3737,13 @@ namespace toaster::gpu
 
 	auto texture_create_into(GPUContext *p_ctx, TextureHandle p_dst_texture, const TextureDesc &p_desc) -> void
 	{
-		Texture &                   texture{p_ctx->textures[p_dst_texture]};
-		ScopedAtomic                atomic_flags{texture.flags};
+		Texture *texture{p_ctx->textures.try_get(p_dst_texture)};
+		TST_PERMA_ASSERT(texture);
+		ScopedAtomic                atomic_flags{texture->flags};
 		const EInternalTextureFlags current_flags{atomic_flags.load()};
 		TST_PERMA_ASSERT_MSG((current_flags & EInternalTextureFlagBits::eNullRegistered), "Attempted to create into a texture that already 'exists'");
 
-		texture.desc = p_desc;
+		texture->desc = p_desc;
 
 		const VkImageType           image_type{get_vk_image_type(p_desc.type)};
 		const VkImageViewType       image_view_type{get_vk_image_view_type(p_desc.type)};
@@ -3776,7 +3780,7 @@ namespace toaster::gpu
 		VmaAllocationCreateInfo allocation_create_info{};
 		allocation_create_info.usage = VMA_MEMORY_USAGE_AUTO;
 
-		vmaCreateImage(p_ctx->allocator, &image_create_info, &allocation_create_info, &texture.image, &texture.allocation, nullptr);
+		vmaCreateImage(p_ctx->allocator, &image_create_info, &allocation_create_info, &texture->image, &texture->allocation, nullptr);
 
 		// If the texture is a render target, it needs an image view
 		if (p_desc.usage & ETextureUsageFlagBits::eColourAttachment || p_desc.usage & ETextureUsageFlagBits::eDepthStencilAttachment)
@@ -3784,7 +3788,7 @@ namespace toaster::gpu
 			VkImageViewCreateInfo image_view_create_info{};
 			image_view_create_info.sType      = STYPE(IMAGE_VIEW_CREATE_INFO);
 			image_view_create_info.pNext      = nullptr;
-			image_view_create_info.image      = texture.image;
+			image_view_create_info.image      = texture->image;
 			image_view_create_info.viewType   = image_view_type;
 			image_view_create_info.format     = image_format;
 			image_view_create_info.components = VkComponentMapping{
@@ -3800,7 +3804,7 @@ namespace toaster::gpu
 			subresource_range.baseArrayLayer = 0u;
 			subresource_range.layerCount     = p_desc.layerCount;
 
-			TST_GPU_VK_CHECK_RESULT_MSG(vkCreateImageView(p_ctx->logicalDevice, &image_view_create_info, &p_ctx->allocatorCallbacks, &texture.imageView),
+			TST_GPU_VK_CHECK_RESULT_MSG(vkCreateImageView(p_ctx->logicalDevice, &image_view_create_info, &p_ctx->allocatorCallbacks, &texture->imageView),
 										"Failed to create texture's image view");
 		}
 
@@ -4465,7 +4469,7 @@ namespace toaster::gpu
 		present_info.pImageIndices      = image_indices.data();
 		present_info.pResults           = nullptr;
 
-		const VkResult result{vkQueuePresentKHR(p_ctx->queues[static_cast<uint32>(EQueueType::eGraphics)], &present_info)};
+		const VkResult result{vkQueuePresentKHR(p_ctx->queues[EQueueType::eGraphics], &present_info)};
 
 		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
 			return false;

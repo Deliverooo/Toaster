@@ -275,7 +275,7 @@ namespace toaster::gpu
 		mutex_unlock(p_ctx->batchMtx);
 	}
 
-	static auto __cdecl upload_main(void *p_arg) -> int32
+	static auto TST_CDECL upload_main(void *p_arg) -> int32
 	{
 		const auto ctx{static_cast<UploadContext *>(p_arg)};
 
@@ -310,6 +310,21 @@ namespace toaster::gpu
 				cmd_index = (cmd_index + 1u) % ctx->maxAllocationCommandLists;
 			}
 		}
+
+		// After the thread is joined, clean up all remaining tasks.
+		Vector<UploadTask> batch_tasks;
+
+		while (!ctx->taskQueue.empty())
+		{
+			batch_tasks.push_back(ctx->taskQueue.front());
+			ctx->taskQueue.pop();
+		}
+
+		if (!batch_tasks.empty())
+			executeBatchSubmission(ctx, batch_tasks, cmd_index);
+
+		// Wait on the current semaphore value to ensure all previous uploads have finished.
+		semaphore_wait_n(ctx->gpuCtx, ctx->transferTimelineSemaphore, _get_transfer_timeline_counter_value(ctx));
 
 		return 67;
 	}
@@ -364,6 +379,10 @@ namespace toaster::gpu
 		thread_join(p_ctx->uploadThrd);
 		condition_variable_destroy(p_ctx->cnd);
 
+		// Since all have completed (because we waited on the timeline semaphore),
+		// poll uploads one last time to signal the state trackers and clean up data
+		poll_uploads(p_ctx);
+
 		p_ctx->stateTrackers.clear();
 		p_ctx->aliveStateTrackers.clear(); // They are now all dead
 
@@ -388,6 +407,12 @@ namespace toaster::gpu
 
 	auto state_tracker_register(UploadContext *p_ctx, uint32 p_expected_uploads) -> StateTrackerHandle
 	{
+		if (p_expected_uploads == 0u)
+		{
+			TST_LOG_ERROR("state_tracker_register: p_expected_uploads cannot be 0");
+			return nullptr;
+		}
+
 		StateTracker state_tracker{};
 		mutex_create(state_tracker.ticketMutex);
 		state_tracker.pendingUploads = p_expected_uploads;

@@ -16,7 +16,7 @@ setx TOASTER_SDK "C:\Program Files\ToasterSDK\3.0" /M
 
 echo %PATH%
 
-cmake -B build -S . --install-prefix "C:/Program Files/ToasterSDK/3.0/" -DTOASTER_BUILD_TEST=OFF -DTOASTER_BUILD_TSTB=OFF
+cmake -B build -S . --install-prefix "C:/Program Files/ToasterSDK/3.0/" -DTOASTER_BUILD_TEST=OFF -DTOASTER_BUILD_TSTB=OFF -DTOASTER_USE_RPMALLOC=ON 
 cmake --build build --config Debug
 cmake --install build --config Debug
 cmake --build build --config Release
