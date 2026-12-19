@@ -1341,16 +1341,22 @@ namespace toaster::gpu
 			vulkan_11_features.shaderDrawParameters               = true; // Fixes a validation error.
 
 			VkPhysicalDeviceVulkan12Features vulkan_12_features{};
-			vulkan_12_features.sType                             = STYPE(PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
-			vulkan_12_features.pNext                             = &vulkan_11_features;
-			vulkan_12_features.drawIndirectCount                 = true; // Used in MDI
-			vulkan_12_features.storageBuffer8BitAccess           = true; // Allows storage buffers to have 8-bit members
-			vulkan_12_features.uniformAndStorageBuffer8BitAccess = true; // Allows uniform buffers to have 8-bit members
-			vulkan_12_features.storagePushConstant8              = true; // Allows push constants to have 8-bit members
-			vulkan_12_features.bufferDeviceAddress               = true; // The best feature
-			vulkan_12_features.scalarBlockLayout                 = true; // Very useful to avoid having to use std140 / std430 alignment rules
-			vulkan_12_features.shaderInt8                        = true; // uint8_t. Used in meshlet triangle buffers
-			vulkan_12_features.timelineSemaphore                 = true; // SemaphoreHandles are just timeline semaphores
+			vulkan_12_features.sType                                           = STYPE(PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+			vulkan_12_features.pNext                                           = &vulkan_11_features;
+			vulkan_12_features.drawIndirectCount                               = true; // Used in MDI
+			vulkan_12_features.storageBuffer8BitAccess                         = true; // Allows storage buffers to have 8-bit members
+			vulkan_12_features.uniformAndStorageBuffer8BitAccess               = true; // Allows uniform buffers to have 8-bit members
+			vulkan_12_features.storagePushConstant8                            = true; // Allows push constants to have 8-bit members
+			vulkan_12_features.bufferDeviceAddress                             = true; // The best feature
+			vulkan_12_features.scalarBlockLayout                               = true; // Very useful to avoid having to use std140 / std430 alignment rules
+			vulkan_12_features.shaderInt8                                      = true; // uint8_t. Used in meshlet triangle buffers
+			vulkan_12_features.timelineSemaphore                               = true; // SemaphoreHandles are just timeline semaphores
+			vulkan_12_features.shaderSampledImageArrayNonUniformIndexing       = true;
+			vulkan_12_features.shaderStorageBufferArrayNonUniformIndexing      = true;
+			vulkan_12_features.shaderStorageImageArrayNonUniformIndexing       = true;
+			vulkan_12_features.shaderInputAttachmentArrayNonUniformIndexing    = true;
+			vulkan_12_features.shaderUniformTexelBufferArrayNonUniformIndexing = true;
+			vulkan_12_features.shaderStorageTexelBufferArrayNonUniformIndexing = true;
 
 			VkPhysicalDeviceVulkan13Features vulkan_13_features{};
 			vulkan_13_features.sType            = STYPE(PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);

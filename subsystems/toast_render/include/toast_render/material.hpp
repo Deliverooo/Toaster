@@ -13,22 +13,20 @@ namespace toaster::rnd
 {
 	enum class EMaterialFlagBits : uint8
 	{
-		eBackfaceCulling = TST_BIT(0u),
-		eTransparent     = TST_BIT(1u),
-		eNoNormalMap     = TST_BIT(2u),
-		eNoRoughnessMap  = TST_BIT(3u),
-		eNoMetalnessMap  = TST_BIT(4u)
+		eBackfaceCulling        = TST_BIT(0u),
+		eTransparent            = TST_BIT(1u),
+		eNoNormalMap            = TST_BIT(2u),
+		eNoMetallicRoughnessMap = TST_BIT(3u)
 	};
 
 	TST_SPECIALISE_FLAGS(EMaterialFlagBits, EMaterialFlags);
 
 	enum class EMaterialTextureType : uint8
 	{
-		eAlbedoMap    = 0u,
-		eNormalMap    = 1u,
-		eRoughnessMap = 2u,
-		eMetalnessMap = 3u,
-		eMax          = 4u
+		eAlbedoMap            = 0u,
+		eNormalMap            = 1u,
+		eMetallicRoughnessMap = 2u,
+		eMax                  = 3u
 	};
 
 	template<typename Type>
@@ -40,9 +38,7 @@ namespace toaster::rnd
 		PerMaterialTextureArray<uint32> heapSlots;
 		float32                         roughness{0.0f};
 		float32                         metalness{0.0f};
-		EMaterialFlags                  flags{
-			EMaterialFlagBits::eBackfaceCulling | EMaterialFlagBits::eNoNormalMap | EMaterialFlagBits::eNoRoughnessMap | EMaterialFlagBits::eNoMetalnessMap
-		};
+		EMaterialFlags                  flags{EMaterialFlagBits::eBackfaceCulling | EMaterialFlagBits::eNoNormalMap | EMaterialFlagBits::eNoMetallicRoughnessMap};
 	};
 
 	// Represents all the necessary data a material needs from a texture.

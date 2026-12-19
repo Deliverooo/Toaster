@@ -12,13 +12,7 @@
 
 namespace toaster::rnd
 {
-	enum class EMaterialTextureTypeFlagBits : uint8
-	{
-		eAlbedoMap    = TST_BIT(0u),
-		eNormalMap    = TST_BIT(1u),
-		eRoughnessMap = TST_BIT(2u),
-		eMetalnessMap = TST_BIT(3u)
-	};
+	enum class EMaterialTextureTypeFlagBits : uint8 { eAlbedoMap = TST_BIT(0u), eNormalMap = TST_BIT(1u), eMetallicRoughnessMap = TST_BIT(2u) };
 
 	TST_SPECIALISE_FLAGS(EMaterialTextureTypeFlagBits, EMaterialTextureTypeFlags);
 
@@ -67,25 +61,18 @@ namespace toaster::rnd
 
 		mngr->dirtyMaterials.resize(max_frames_in_flight);
 
-		PerMaterialTextureArray<gpu::EFormat> default_texture_formats{
-			gpu::EFormat::eR8G8B8A8Srgb,
-			gpu::EFormat::eR8G8B8A8Unorm,
-			gpu::EFormat::eR8Unorm,
-			gpu::EFormat::eR8Unorm
-		};
+		PerMaterialTextureArray<gpu::EFormat> default_texture_formats{gpu::EFormat::eR8G8B8A8Srgb, gpu::EFormat::eR8G8B8A8Unorm, gpu::EFormat::eR8G8B8A8Unorm,};
 
 		constexpr uint32 colour_data{0xFFFFFFFF};
 		constexpr uint32 normal_data{0xFFFF0000};
-		constexpr uint8  roughness_data{0xFF};
-		constexpr uint8  metalness_data{0x00};
+		constexpr uint32 metallic_roughness_data{0x00FF00FF};
 
-		PerMaterialTextureArray<const void *> default_texture_upload_datas{&colour_data, &normal_data, &roughness_data, &metalness_data};
+		PerMaterialTextureArray<const void *> default_texture_upload_datas{&colour_data, &normal_data, &metallic_roughness_data};
 		// I don't want to mess anything up
 		PerMaterialTextureArray<uint32> default_texture_upload_sizes{
 			sizeof(decltype(colour_data)),
 			sizeof(decltype(normal_data)),
-			sizeof(decltype(roughness_data)),
-			sizeof(decltype(metalness_data))
+			sizeof(decltype(metallic_roughness_data))
 		};
 
 		const gpu::ResourceDescriptorHeapHandle resource_heap{p_desc.resourceHeap};
@@ -244,10 +231,9 @@ namespace toaster::rnd
 		material.shaderReadHeapSlots = p_mngr->defaultTextureHeapSlots;
 		material.params.heapSlots    = p_mngr->defaultTextureHeapSlots;
 		material.stateTrackers.fill(nullptr);
-		material.params.roughness = 0.0f;
+		material.params.roughness = 1.0f;
 		material.params.metalness = 0.0f;
-		material.params.flags     = EMaterialFlagBits::eBackfaceCulling | EMaterialFlagBits::eNoNormalMap | EMaterialFlagBits::eNoRoughnessMap |
-									EMaterialFlagBits::eNoMetalnessMap;
+		material.params.flags     = EMaterialFlagBits::eBackfaceCulling | EMaterialFlagBits::eNoNormalMap | EMaterialFlagBits::eNoMetallicRoughnessMap;
 
 		const MaterialHandle out_handle{p_mngr->materials.emplace(material)};
 		material_mark_dirty(p_mngr, out_handle);
@@ -298,17 +284,11 @@ namespace toaster::rnd
 				material.params.flags &= ~EMaterialFlagBits::eNoNormalMap;
 				break;
 			}
-			case EMaterialTextureType::eRoughnessMap:
+			case EMaterialTextureType::eMetallicRoughnessMap:
 			{
-				material.params.flags &= ~EMaterialFlagBits::eNoRoughnessMap;
+				material.params.flags &= ~EMaterialFlagBits::eNoMetallicRoughnessMap;
 				break;
 			}
-			case EMaterialTextureType::eMetalnessMap:
-			{
-				material.params.flags &= ~EMaterialFlagBits::eNoMetalnessMap;
-				break;
-			}
-
 			default: break;
 		}
 
