@@ -260,8 +260,10 @@ namespace toaster::rnd
 	auto TST_MATH_CALLCONV static_mesh_upload_data(MeshManager *                     p_mngr, StaticMeshHandle p_static_mesh, gpu::StateTrackerHandle p_state_tracker,
 												   InitialiserList<const MeshVertex> p_vertices, InitialiserList<const Meshlet> p_meshlets,
 												   InitialiserList<const uint32>     p_meshlet_vertices, InitialiserList<const uint8> p_meshlet_indices,
-												   math::Vector                      p_bounding_sphere) -> void
+												   InitialiserList<const MeshLOD>    p_mesh_lods, math::Vector p_bounding_sphere) -> void
 	{
+		TST_ASSERT_MSG(p_mesh_lods.size() <= c_maxMeshLODCount, "Provided mesh LODs are greater than c_maxMeshLODCount");
+
 		gpu::UploadContext *upload_ctx{p_mngr->desc.uploadCtx};
 
 		StaticMesh &static_mesh{p_mngr->staticMeshes[p_static_mesh]};
@@ -312,7 +314,11 @@ namespace toaster::rnd
 
 		MeshMetadata metadata{};
 		XMStoreFloat4(&metadata.boundingSphere, p_bounding_sphere);
-		metadata.meshletCount = p_meshlets.size();
+
+		metadata.lodCount = p_mesh_lods.size();
+
+		for (uint32 i{0u}; i < p_mesh_lods.size(); ++i)
+			metadata.lods[i] = p_mesh_lods[i];
 
 		metadata.vertexBufferOffset          = static_cast<uint32>(static_mesh.vertexBufferAllocation.offset / sizeof(MeshVertex));
 		metadata.meshletBufferOffset         = static_cast<uint32>(static_mesh.meshletBufferAllocation.offset / sizeof(Meshlet));
@@ -343,10 +349,11 @@ namespace toaster::rnd
 
 	auto TST_MATH_CALLCONV static_mesh_create(MeshManager *p_mngr, gpu::StateTrackerHandle p_state_tracker, InitialiserList<const MeshVertex> p_vertices,
 											  InitialiserList<const Meshlet> p_meshlets, InitialiserList<const uint32> p_meshlet_vertices,
-											  InitialiserList<const uint8> p_meshlet_indices, math::Vector p_bounding_sphere) -> StaticMeshHandle
+											  InitialiserList<const uint8> p_meshlet_indices, InitialiserList<const MeshLOD> p_mesh_lods,
+											  math::Vector p_bounding_sphere) -> StaticMeshHandle
 	{
 		const StaticMeshHandle out_handle{static_mesh_register(p_mngr)};
-		static_mesh_upload_data(p_mngr, out_handle, p_state_tracker, p_vertices, p_meshlets, p_meshlet_vertices, p_meshlet_indices, p_bounding_sphere);
+		static_mesh_upload_data(p_mngr, out_handle, p_state_tracker, p_vertices, p_meshlets, p_meshlet_vertices, p_meshlet_indices, p_mesh_lods, p_bounding_sphere);
 		return out_handle;
 	}
 

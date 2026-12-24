@@ -80,7 +80,7 @@ namespace toaster::math
 		Float2 depthBounds{0.0f, 1.0f}; // Min depth and max depth
 	};
 
-	inline Vector TST_MATH_CALLCONV XMVector2NormalizeSafe(FVector p_vector)
+	inline auto TST_MATH_CALLCONV XMVector2NormalizeSafe(FVector p_vector) -> Vector
 	{
 		Vector length{XMVector2LengthSq(p_vector)};
 		Vector control{XMVectorGreater(length, XMVectorSplatEpsilon())};
@@ -88,7 +88,7 @@ namespace toaster::math
 		return XMVectorSelect(XMVectorZero(), normalized, control);
 	}
 
-	inline Vector TST_MATH_CALLCONV XMVector3NormalizeSafe(FVector p_vector)
+	inline auto TST_MATH_CALLCONV XMVector3NormalizeSafe(FVector p_vector) -> Vector
 	{
 		Vector length{XMVector3LengthSq(p_vector)};
 		Vector control{XMVectorGreater(length, XMVectorSplatEpsilon())};
@@ -96,7 +96,7 @@ namespace toaster::math
 		return XMVectorSelect(XMVectorZero(), normalized, control);
 	}
 
-	inline Vector TST_MATH_CALLCONV XMVector4NormalizeSafe(FVector p_vector)
+	inline auto TST_MATH_CALLCONV XMVector4NormalizeSafe(FVector p_vector) -> Vector
 	{
 		Vector length{XMVector4LengthSq(p_vector)};
 		Vector control{XMVectorGreater(length, XMVectorSplatEpsilon())};

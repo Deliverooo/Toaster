@@ -598,7 +598,7 @@ namespace toaster::gpu
 			for (auto &region: region_vec)
 				region.srcOffset += upload_task.stagingAllocation.offset + offset; // The offset has to be relative to the staging allocation
 
-			TST_PERMA_ASSERT_MSG(offset + desc.size < total_size, "Uploaded buffers' size is greater than the total size!");
+			TST_PERMA_ASSERT_MSG(offset + desc.size <= total_size, "Uploaded buffers' size is greater than the total size!");
 			offset += desc.size;
 			offset = TST_ALIGN(offset, 16u); // Now it is "safe"
 		}

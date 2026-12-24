@@ -5,72 +5,36 @@
 
 namespace toaster::knl
 {
-	class TST_KERNEL_API WindowCloseEvent final : public Event
+	struct TST_KERNEL_API WindowCloseEvent
 	{
-	public:
-		WindowCloseEvent() = default;
-
-		EVENT_CLASS_TYPE(eWindowClose)
+		TST_EVENT_STRUCT_TYPE(eWindowClose);
 	};
 
-	class TST_KERNEL_API WindowResizeEvent final : public Event
+	struct TST_KERNEL_API WindowResizeEvent
 	{
-	public:
-		WindowResizeEvent(math::UInt2 p_size) : m_size(p_size)
-		{
-		}
+		TST_EVENT_STRUCT_TYPE(eWindowResize);
 
-		EVENT_CLASS_TYPE(eWindowResize)
-
-		[[nodiscard]] auto getSize() const -> math::UInt2 { return m_size; }
-		[[nodiscard]] auto getAspectRatio() const -> float32 { return static_cast<float32>(m_size.x) / static_cast<float32>(m_size.y); }
-
-	private:
-		math::UInt2 m_size;
+		math::UInt2 size{0u, 0u};
 	};
 
-	class TST_KERNEL_API WindowMinimizeEvent final : public Event
+	struct TST_KERNEL_API WindowMinimizeEvent
 	{
-	public:
-		WindowMinimizeEvent(const bool minimized) : m_minimized(minimized)
-		{
-		}
+		TST_EVENT_STRUCT_TYPE(eWindowMinimize);
 
-		EVENT_CLASS_TYPE(eWindowMinimize)
-
-		[[nodiscard]] auto isMinimized() const -> bool { return m_minimized; }
-
-	private:
-		bool m_minimized;
+		bool minimised{false};
 	};
 
-	class TST_KERNEL_API WindowMaximizeEvent final : public Event
+	struct TST_KERNEL_API WindowMaximizeEvent
 	{
-	public:
-		WindowMaximizeEvent(const bool p_maximized) : m_maximized(p_maximized)
-		{
-		}
+		TST_EVENT_STRUCT_TYPE(eWindowMaximize);
 
-		EVENT_CLASS_TYPE(eWindowMaximize)
-
-		[[nodiscard]] auto isMaximized() const -> bool { return m_maximized; }
-
-	private:
-		bool m_maximized{true};
+		bool maximised{false};
 	};
 
-	class TST_KERNEL_API WindowFileDropEvent final : public Event
+	struct TST_KERNEL_API WindowFileDropEvent
 	{
-	public:
-		WindowFileDropEvent(const Vector<String> &p_filepaths) : m_filepaths(p_filepaths)
-		{
-		}
+		TST_EVENT_STRUCT_TYPE(eWindowFileDrop);
 
-		EVENT_CLASS_TYPE(eWindowFileDrop)
-
-		[[nodiscard]] auto getFilepaths() const -> const Vector<String> & { return m_filepaths; }
-
-	private:
-		Vector<String> m_filepaths;
+		Vector<std::filesystem::path> filepaths;
 	};
 }

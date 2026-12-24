@@ -18,61 +18,60 @@ namespace toaster::knl
 		eWindowMoved,
 		eWindowFileDrop,
 		eKeyPressed,
-		eKeyReleased
+		eKeyReleased,
+		eMouseButtonPressed,
+		eMouseButtonReleased,
+		eMouseScrolled
 	};
 
-	#define EVENT_CLASS_TYPE(__type) static auto getStaticType() -> EEventType {return EEventType::__type;}\
-							   auto getEventType() const -> EEventType override {return getStaticType();}\
-							   auto getEventName() const -> CString override {return #__type;}
-
-	class TST_KERNEL_API Event
+	constexpr auto event_type_to_string(EEventType p_event_type) -> StringView
 	{
-	public:
-		virtual ~Event() = default;
-
-		[[nodiscard]] virtual auto getEventType() const -> EEventType = 0;
-		[[nodiscard]] virtual auto getEventName() const -> CString = 0;
-
-		[[nodiscard]] auto isHandled() const -> bool { return m_handled; }
-		auto               setHandled(const bool p_handled) -> void { m_handled = p_handled; }
-
-	protected:
-		bool m_handled{false};
-
-		friend class EventDispatcher;
-	};
-
-	// std::bind is not good, so I use this instead...
-	#define TST_BIND_EVENT_FN(__func) [this](auto &p_event) mutable -> bool { return __func(p_event); }
-
-	// EventDispatcher is a utility class that allows for easy dispatching of events
-	// It takes an event and a function, and calls the function if the event type matches
-	class TST_KERNEL_API EventDispatcher
-	{
-	public:
-		// Constructor that takes an event reference
-		explicit EventDispatcher(Event &p_event) : m_event(p_event)
+		switch (p_event_type)
 		{
+			case EEventType::eNone: return "None";
+			case EEventType::eWindowClose: return "WindowClose";
+			case EEventType::eWindowMinimize: return "WindowMinimize";
+			case EEventType::eWindowMaximize: return "WindowMaximize";
+			case EEventType::eWindowResize: return "WindowResize";
+			case EEventType::eWindowFocus: return "WindowFocus";
+			case EEventType::eWindowLostFocus: return "WindowLostFocus";
+			case EEventType::eWindowMoved: return "WindowMoved";
+			case EEventType::eWindowFileDrop: return "WindowFileDrop";
+			case EEventType::eKeyPressed: return "KeyPressed";
+			case EEventType::eKeyReleased: return "KeyReleased";
+			case EEventType::eMouseButtonPressed: return "MouseButtonPressed";
+			case EEventType::eMouseButtonReleased: return "MouseButtonReleased";
+			case EEventType::eMouseScrolled: return "MouseScrolled";
+			default: return "Unknown";
+		}
+	}
+
+	// Events are essentially temporary containers that hold some information about an event related to the application.
+	// Because they only exist for a small period of time when they are dispatched, there is no need to use virtual polymorphism or heap allocations at all.
+	struct TST_KERNEL_API Event
+	{
+		void *     payload{nullptr}; // Stack pointer to the actual event data. Cannot be nullptr
+		EEventType type{EEventType::eNone};
+		bool       handled{false};
+	};
+
+	#define TST_EVENT_STRUCT_TYPE(__type) static constexpr EEventType c_eventType{EEventType::__type}
+
+	// Takes in a base event and a function for a specific event type and attempts to invoke the function if the types match.
+	// Returns true if the event was dispatched, false otherwise.
+	template<typename TEvent, typename TFunc> requires std::is_invocable_r_v<bool, TFunc, const TEvent &>
+	auto TST_KERNEL_API event_dispatcher_dispatch_event(Event &p_event, TFunc &&p_func) -> bool
+	{
+		// Check if the event type matches the type
+		if (p_event.type == TEvent::c_eventType)
+		{
+			// Cast the event to type and call the function with it
+			p_event.handled = p_func(*static_cast<const TEvent *>(p_event.payload));
+			return true;
 		}
 
-		// Dispatch function that takes a function and calls it if the event type matches
-		template<typename Type, typename TFunc> requires std::derived_from<Type, Event>
-		auto dispatch(TFunc &&p_func) -> bool
-		{
-			// Check if the event type matches the type
-			if (m_event.getEventType() == Type::getStaticType())
-			{
-				// Cast the event to type and call the function with it
-				m_event.m_handled = p_func(static_cast<Type &>(m_event));
-				return true;
-			}
-
-			return false;
-		}
-
-	private:
-		Event &m_event; // Only time I have ever used a reference member variable
-	};
+		return false;
+	}
 
 	using EventCallbackFn = void(*)(Event &, void *);
 }

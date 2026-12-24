@@ -11,7 +11,7 @@ namespace toaster::knl
 		_calcProjection();
 	}
 
-	auto Camera::onUpdate(const InputContext *p_input_ctx, float32 p_dt) -> void
+	auto Camera::onUpdate(const InputContext &p_input_ctx, float32 p_dt) -> void
 	{
 		auto pos{getPosition()};
 
@@ -42,10 +42,11 @@ namespace toaster::knl
 
 		XMStoreFloat3(&m_position, pos);
 
-		const math::Float2 mouse_delta{input_get_mouse_delta_pos(p_input_ctx)};
+		math::Vector mouse_delta{input_get_mouse_delta_pos(p_input_ctx)};
 
-		m_yaw   += p_dt * mouse_delta.x * 100.0f;
-		m_pitch += p_dt * mouse_delta.y * 100.0f;
+		math::Vector mouse_delta_real{mouse_delta * p_dt * 100.0f};
+		m_yaw += XMVectorGetX(mouse_delta_real);
+		m_yaw += XMVectorGetY(mouse_delta_real);
 
 		if (m_pitch > 89.0f)
 			m_pitch = 89.0f;

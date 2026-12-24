@@ -27,7 +27,7 @@ namespace toaster::knl
 		Camera() = default;
 		Camera(float32 p_fov, float32 p_aspec_ratio, float32 p_z_near = 0.1f, float32 p_z_far = 1000.0f);
 
-		auto onUpdate(const InputContext *p_input_ctx, float32 p_dt) -> void;
+		auto onUpdate(const InputContext &p_input_ctx, float32 p_dt) -> void;
 		auto onResize(float32 p_aspect) -> void;
 
 		auto TST_MATH_CALLCONV getViewMatrix() const -> math::Matrix { return XMMatrixLookToLH(XMLoadFloat3(&m_position), getCameraForward(), unitUpDir); }

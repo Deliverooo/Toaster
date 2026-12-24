@@ -130,7 +130,7 @@ namespace toaster::knl
 		eRightAlt     = 346u,
 		eRightSuper   = 347u,
 		eMenu         = 348u,
-		eLast         = eMenu
+		eMax          = eMenu
 	};
 
 	enum class EMouseButton : uint8
@@ -146,7 +146,7 @@ namespace toaster::knl
 		eLeft    = eButton1,
 		eRight   = eButton2,
 		eMiddle  = eButton3,
-		eLast    = eMiddle
+		eMax     = eMiddle
 	};
 
 	enum class ECursorMode : uint8
@@ -155,26 +155,22 @@ namespace toaster::knl
 		eHidden,
 		eDisabled,
 		eCaptured,
-		eLast = eCaptured
+		eMax = eCaptured
 	};
 
 	struct TST_KERNEL_API InputContext
 	{
-		void *windowCtx; // GLFWwindow*
+		void *windowCtx{nullptr}; // GLFWwindow*
 
-		Bitset<TST_ENUM_VAL(EKeyCode::eLast)> currentKeyStates;
-		Bitset<TST_ENUM_VAL(EKeyCode::eLast)> previousKeyStates;
+		Bitset<TST_ENUM_VAL(EKeyCode::eMax)> currentKeyStates;
+		Bitset<TST_ENUM_VAL(EKeyCode::eMax)> previousKeyStates;
 
-		Bitset<TST_ENUM_VAL(EMouseButton::eLast)> currentMouseStates;
-		Bitset<TST_ENUM_VAL(EMouseButton::eLast)> previousMouseStates;
+		Bitset<TST_ENUM_VAL(EMouseButton::eMax)> currentMouseStates;
+		Bitset<TST_ENUM_VAL(EMouseButton::eMax)> previousMouseStates;
 
-		float32 mouseX;
-		float32 mouseY;
-		float32 mouseDx;
-		float32 mouseDy;
-
-		float32 scrollX;
-		float32 scrollY;
+		math::Float2 mousePos{0.0f, 0.0f};
+		math::Float2 mouseDelta{0.0f, 0.0f};
+		math::Float2 scroll{0.0f, 0.0f};
 
 		ECursorMode currentCursorMode;
 
@@ -182,24 +178,26 @@ namespace toaster::knl
 		bool firstMouse;
 	};
 
-	void TST_KERNEL_API input_ctx_create(InputContext *p_out_input_ctx, void *p_window_ctx);
-	void TST_KERNEL_API input_ctx_destroy(InputContext *p_input_ctx);
+	auto TST_KERNEL_API input_ctx_create(InputContext &p_out_input_ctx, void *p_window_ctx) -> void;
+	auto TST_KERNEL_API input_ctx_destroy(InputContext &p_input_ctx) -> void;
 
-	bool TST_KERNEL_API input_is_key_down(const InputContext *p_input_ctx, EKeyCode p_key_code);
-	bool TST_KERNEL_API input_is_key_pressed(const InputContext *p_input_ctx, EKeyCode p_key_code);
-	bool TST_KERNEL_API input_is_key_released(const InputContext *p_input_ctx, EKeyCode p_key_code);
+	auto TST_KERNEL_API input_is_key_down(const InputContext &p_input_ctx, EKeyCode p_key_code) -> bool;
+	auto TST_KERNEL_API input_is_key_pressed(const InputContext &p_input_ctx, EKeyCode p_key_code) -> bool;
+	auto TST_KERNEL_API input_is_key_released(const InputContext &p_input_ctx, EKeyCode p_key_code) -> bool;
 
-	bool TST_KERNEL_API input_is_mouse_button_down(const InputContext *p_input_ctx, EMouseButton p_button);
-	bool TST_KERNEL_API input_is_mouse_button_pressed(const InputContext *p_input_ctx, EMouseButton p_button);
-	bool TST_KERNEL_API input_is_mouse_button_released(const InputContext *p_input_ctx, EMouseButton p_button);
+	auto TST_KERNEL_API input_is_mouse_button_down(const InputContext &p_input_ctx, EMouseButton p_button) -> bool;
+	auto TST_KERNEL_API input_is_mouse_button_pressed(const InputContext &p_input_ctx, EMouseButton p_button) -> bool;
+	auto TST_KERNEL_API input_is_mouse_button_released(const InputContext &p_input_ctx, EMouseButton p_button) -> bool;
 
-	ECursorMode TST_KERNEL_API input_get_cursor_mode(const InputContext *p_input_ctx);
-	void TST_KERNEL_API        input_set_cursor_mode(InputContext *p_input_ctx, ECursorMode p_cursor_mode);
+	auto TST_KERNEL_API input_get_cursor_mode(const InputContext &p_input_ctx) -> ECursorMode;
+	auto TST_KERNEL_API input_set_cursor_mode(InputContext &p_input_ctx, ECursorMode p_cursor_mode) -> void;
 
-	void TST_KERNEL_API input_update(InputContext *p_input_ctx);
-	void TST_KERNEL_API input_clear_states(InputContext *p_input_ctx);
+	void TST_KERNEL_API input_update(InputContext &p_input_ctx);
+	void TST_KERNEL_API input_clear_states(InputContext &p_input_ctx);
 
-	math::Float2 TST_KERNEL_API input_get_mouse_pos(const InputContext *p_input_ctx);
-	math::Float2 TST_KERNEL_API input_get_mouse_delta_pos(const InputContext *p_input_ctx);
-	math::Float2 TST_KERNEL_API input_get_mouse_scroll(const InputContext *p_input_ctx);
+	auto TST_KERNEL_API TST_MATH_CALLCONV input_get_mouse_pos(const InputContext &p_input_ctx) -> math::Vector;
+	auto TST_KERNEL_API TST_MATH_CALLCONV input_get_mouse_delta_pos(const InputContext &p_input_ctx) -> math::Vector;
+	auto TST_KERNEL_API TST_MATH_CALLCONV input_get_mouse_scroll(const InputContext &p_input_ctx) -> math::Vector;
+
+	auto TST_KERNEL_API TST_MATH_CALLCONV input_set_mouse_pos(InputContext &p_input_ctx, math::Vector p_mouse_pos) -> void;
 }

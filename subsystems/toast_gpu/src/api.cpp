@@ -3232,8 +3232,8 @@ namespace toaster::gpu
 		};
 		VkImageSubresourceRange &subresource_range{image_view_create_info.subresourceRange};
 		subresource_range.aspectMask     = get_vk_image_aspect_mask(texture->desc.format);
-		subresource_range.baseMipLevel   = (p_mip == UINT32_MAX) ? 0u : p_mip;
-		subresource_range.levelCount     = (p_mip == UINT32_MAX) ? texture->desc.mipCount : 1u;
+		subresource_range.baseMipLevel   = (p_mip == c_allMipLevels) ? 0u : p_mip;
+		subresource_range.levelCount     = (p_mip == c_allMipLevels) ? texture->desc.mipCount : 1u;
 		subresource_range.baseArrayLayer = 0u;
 		subresource_range.layerCount     = texture->desc.layerCount;
 
@@ -3959,7 +3959,8 @@ namespace toaster::gpu
 		vkCopyImageToMemory(p_ctx->logicalDevice, &copy_image_to_memory_info);
 	}
 
-	static auto create_swapchain_objects(GPUContext *p_ctx, Swapchain &p_swapchain, math::UInt2 p_extent, VkSwapchainKHR p_old_swapchain = nullptr) -> bool
+	static auto create_swapchain_objects(GPUContext *   p_ctx, Swapchain &p_swapchain, math::UInt2 p_extent,
+														   VkSwapchainKHR p_old_swapchain = nullptr) -> bool
 	{
 		VkSurfaceKHR surface{p_ctx->surfaces[p_swapchain.surface].surface};
 

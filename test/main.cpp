@@ -13,6 +13,7 @@
 #include "toast_gpu/frame.hpp"
 #include "toast_kernel/window.hpp"
 #include "toast_kernel/events/event.hpp"
+#include "toast_kernel/events/window_event.hpp"
 #include "toast_render/material.hpp"
 
 using namespace toaster;
@@ -93,8 +94,8 @@ TST_OS_WINMAIN()
 		{
 			for (const auto app{static_cast<Application *>(p_user_data)}; const auto &layer: app->layers)
 			{
-				if (p_event.isHandled())
-					continue ;
+				if (p_event.handled)
+					continue;
 
 				if (layer.onEventFn)
 					layer.onEventFn(*app, layer.userData, p_event);
@@ -397,6 +398,17 @@ TST_OS_WINMAIN()
 			gpu::cmd_draw_mesh_tasks(gpu_ctx, p_cmd, 1u, 1u, 1u);
 
 			gpu::cmd_end_rendering(gpu_ctx, p_cmd);
+		};
+
+		app_layer.onEventFn = +[](Application &p_app, void *p_layer, knl::Event &p_event) mutable -> void
+		{
+			auto layer{static_cast<TestLayer *>(p_layer)};
+
+			knl::event_dispatcher_dispatch_event<knl::WindowResizeEvent>(p_event, +[](const knl::WindowResizeEvent &p_e) -> bool
+			{
+				TST_LOG_INFO("Window resized: [{}, {}]", p_e.size.x, p_e.size.y);
+				return true;
+			});
 		};
 		app.layers[0u].initFn(app, app.layers[0u].userData);
 		Vector<gpu::CommandAllocatorHandle> command_allocators(app.maxFramesInFlight);

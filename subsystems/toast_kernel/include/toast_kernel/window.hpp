@@ -3,13 +3,15 @@
 #include "input.hpp"
 #include "toast_gpu/fwd.hpp"
 #include "toast_lib/bit.h"
+#include "toast_lib/dependencies.hpp"
 #include "toast_lib/string.hpp"
+#include "toast_lib/util_defines.hpp"
 
 struct GLFWwindow;
 
 namespace toaster::knl
 {
-	class Event;
+	struct Event;
 	using EventCallbackFn = void(*)(Event &, void *);
 
 	struct TST_KERNEL_API WindowDesc
@@ -29,22 +31,21 @@ namespace toaster::knl
 	{
 		InputContext inputCtx;
 
-		EventCallbackFn eventCallback;
-		void *          eventCallbackUserData;
+		EventCallbackFn eventCb;
+		void *          eventCbUserData;
 
-		uint32 width;
-		uint32 height;
+		math::UInt2 size;
 
 		EWindowStateFlags stateFlags;
 	};
 
 	struct TST_KERNEL_API Window
 	{
+		TST_DEPENDS(gpu::GPUContext*, gpuCtx);
+
 		GLFWwindow *window;
 
 		_WindowCallbackData cbData;
-
-		gpu::GPUContext *gpuCtx; // Non-owning
 
 		gpu::SurfaceHandle   surface;
 		gpu::SwapchainHandle swapchain;
@@ -71,10 +72,10 @@ namespace toaster::knl
 	auto TST_KERNEL_API window_set_event_callback(Window &p_window, EventCallbackFn p_callback) -> void;
 	auto TST_KERNEL_API window_set_event_callback_user_data(Window &p_window, void *p_user_data) -> void;
 
-	auto TST_KERNEL_API window_is_resized(const Window &p_window) -> bool;
-	auto TST_KERNEL_API window_is_maximised(const Window &p_window) -> bool;
-	auto TST_KERNEL_API window_is_minimised(const Window &p_window) -> bool;
-	auto TST_KERNEL_API window_is_fullscreen(const Window &p_window) -> bool;
+	auto TST_KERNEL_API TST_FORCE_INLINE window_is_resized(const Window &p_window) -> bool { return !!(p_window.cbData.stateFlags & EWindowStateFlagBits::eResized); }
+	auto TST_KERNEL_API TST_FORCE_INLINE window_is_maximised(const Window &p_window) -> bool { return !!(p_window.cbData.stateFlags & EWindowStateFlagBits::eMaximised); }
+	auto TST_KERNEL_API TST_FORCE_INLINE window_is_minimised(const Window &p_window) -> bool { return !!(p_window.cbData.stateFlags & EWindowStateFlagBits::eMinimised); }
+	auto TST_KERNEL_API                  window_is_fullscreen(const Window &p_window) -> bool; // Queries GLFW for the monitor
 
 	auto TST_KERNEL_API window_maximise(Window &p_window) -> void;
 	auto TST_KERNEL_API window_minimise(Window &p_window) -> void;
@@ -84,10 +85,14 @@ namespace toaster::knl
 
 	auto TST_KERNEL_API window_set_max_framerate(Window &p_window, uint32 p_max_framerate) -> void;
 
-	auto TST_KERNEL_API window_is_invalid_size(const Window &p_window) -> bool;
-	auto TST_KERNEL_API window_get_size(const Window &p_window) -> math::UInt2;
-	auto TST_KERNEL_API window_get_rendering_area_size(const Window &p_window) -> math::UInt2;
-	auto TST_KERNEL_API window_get_aspect_ratio(const Window &p_window) -> float32;
+	auto TST_KERNEL_API TST_FORCE_INLINE window_is_invalid_size(const Window &p_window) -> bool { return p_window.cbData.size.x == 0u || p_window.cbData.size.y == 0u; }
+	auto TST_KERNEL_API TST_FORCE_INLINE window_get_size(const Window &p_window) -> math::UInt2 { return p_window.cbData.size; }
+	auto TST_KERNEL_API                  window_get_rendering_area_size(const Window &p_window) -> math::UInt2;
+
+	auto TST_KERNEL_API TST_FORCE_INLINE window_get_aspect_ratio(const Window &p_window) -> float32
+	{
+		return static_cast<float32>(p_window.cbData.size.x) / static_cast<float32>(p_window.cbData.size.y);
+	}
 
 	auto TST_KERNEL_API window_get_hwnd(const Window &p_window) -> void *; // HWND
 }

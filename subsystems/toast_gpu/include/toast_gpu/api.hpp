@@ -1030,8 +1030,8 @@ namespace toaster::gpu
 	auto TST_GPU_API swapchain_set_frame_marker(GPUContext *p_ctx, SwapchainHandle p_swapchain, EFrameMarker p_marker) -> void;
 
 	// Returns true if successful, false otherwise. Use this to skip rendering if unsuccessful and retry
-	auto TST_GPU_API swapchain_resize(GPUContext *p_ctx, SwapchainHandle p_swapchain, math::UInt2 p_extent) -> bool;
 	// Resize is identical to 'Recreate'...
+	auto TST_GPU_API swapchain_resize(GPUContext *p_ctx, SwapchainHandle p_swapchain, math::UInt2 p_extent) -> bool;
 
 	// If the image was unable to be acquired. Returns a null handle
 	[[nodiscard]] auto TST_GPU_API swapchain_acquire_next_image(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> TextureHandle;

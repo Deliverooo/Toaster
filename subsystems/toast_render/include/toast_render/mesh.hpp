@@ -53,12 +53,22 @@ namespace toaster::rnd
 		uint16 materialIndex{0u}; // Unless your mesh has > 65,535 materials, you should be ok with a uint16
 	};
 
+	// For now, the max number of lods per mesh is fixed at 3
+	constexpr uint32 c_maxMeshLODCount{3u};
+
+	struct MeshLOD
+	{
+		uint32 firstMeshlet{0u}; // 0 for LOD 0 because this is relative to meshletBufferOffset
+		uint32 meshletCount{0u};
+	};
+
 	// This is immutable and covers both static and skinned meshes
 	struct TST_RENDER_API MeshMetadata
 	{
 		math::Float4 boundingSphere{0.0f, 0.0f, 0.0f, 1.0f};
 
-		uint32 meshletCount{0u}; // Used for populating the indirect dispatch command in compute culling shaders
+		uint32                            lodCount; // A mesh may have less than c_maxMeshLODCount LODs
+		Array<MeshLOD, c_maxMeshLODCount> lods;
 
 		uint32 vertexBufferOffset{0u};
 		uint32 meshletBufferOffset{0u};
@@ -106,7 +116,7 @@ namespace toaster::rnd
 		math::Float4 boundingSphere{0.0f, 0.0f, 0.0f, 1.0f};
 	};
 
-	TST_DECLARE_HANDLE(DynamicMesh,  TST_RENDER_API);
+	TST_DECLARE_HANDLE(DynamicMesh, TST_RENDER_API);
 
 	struct TST_RENDER_API MeshManager;
 
@@ -130,10 +140,11 @@ namespace toaster::rnd
 	auto TST_RENDER_API TST_MATH_CALLCONV static_mesh_upload_data(MeshManager *p_mngr, StaticMeshHandle p_static_mesh, gpu::StateTrackerHandle p_state_tracker,
 																  InitialiserList<const MeshVertex> p_vertices, InitialiserList<const Meshlet> p_meshlets,
 																  InitialiserList<const uint32> p_meshlet_vertices, InitialiserList<const uint8> p_meshlet_indices,
-																  math::Vector p_bounding_sphere) -> void;
+																  InitialiserList<const MeshLOD> p_mesh_lods, math::Vector p_bounding_sphere) -> void;
 	auto TST_RENDER_API TST_MATH_CALLCONV static_mesh_create(MeshManager *p_mngr, gpu::StateTrackerHandle p_state_tracker, InitialiserList<const MeshVertex> p_vertices,
 															 InitialiserList<const Meshlet> p_meshlets, InitialiserList<const uint32> p_meshlet_vertices,
-															 InitialiserList<const uint8> p_meshlet_indices, math::Vector p_bounding_sphere) -> StaticMeshHandle;
+															 InitialiserList<const uint8> p_meshlet_indices, InitialiserList<const MeshLOD> p_mesh_lods,
+															 math::Vector p_bounding_sphere) -> StaticMeshHandle;
 	auto TST_RENDER_API static_mesh_destroy(MeshManager *p_mngr, StaticMeshHandle p_static_mesh) -> void;
 
 	auto TST_RENDER_API static_mesh_get(const MeshManager *p_mngr, StaticMeshHandle p_static_mesh) -> const StaticMesh &;

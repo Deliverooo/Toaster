@@ -1,9 +1,11 @@
 #include "toast_kernel/window.hpp"
-#include "toast_kernel/events/key_event.hpp"
+#include "toast_kernel/events/input_event.hpp"
 #include "toast_kernel/events/window_event.hpp"
 
 #include "toast_gpu/api.hpp"
 #include "toast_gpu/frame.hpp"
+
+#include <filesystem>
 
 #include <GLFW/glfw3.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -35,19 +37,21 @@ namespace toaster::knl
 
 		p_out_window.gpuCtx = p_gpu_ctx;
 
-		p_out_window.cbData.width = p_desc.size.x;
-		p_out_window.cbData.height = p_desc.size.y;
-		p_out_window.window = glfwCreateWindow(static_cast<int32>(p_out_window.cbData.width), static_cast<int32>(p_out_window.cbData.height), p_desc.title, nullptr,
-											   nullptr);
+		p_out_window.cbData.size = p_desc.size;
+
+		p_out_window.window = glfwCreateWindow(static_cast<int32>(p_desc.size.x), static_cast<int32>(p_desc.size.y), p_desc.title, nullptr, nullptr);
 		TST_PERMA_ASSERT(p_out_window.window);
 
-		input_ctx_create(&p_out_window.cbData.inputCtx, p_out_window.window);
+		input_ctx_create(p_out_window.cbData.inputCtx, p_out_window.window);
 
 		glfwSetWindowUserPointer(p_out_window.window, &p_out_window.cbData);
 
-		#define TST_DISPATCH_EVENT(__eventClass, ...) __eventClass event{__VA_ARGS__};\
-				if(data->eventCallback)\
-				data->eventCallback(event, data->eventCallbackUserData)
+		// Stack-based pointers are safe because functions using the event are only invoked in the callback itself
+		#define TST_DISPATCH_EVENT(__event_type_struct, ...)\
+				__event_type_struct event_type{__VA_ARGS__};\
+				Event event{&event_type, __event_type_struct::c_eventType, false};\
+				if(data->eventCb)\
+				data->eventCb(event, data->eventCbUserData)
 
 		#define TST_GET_CALLBACK_DATA() auto data{static_cast<_WindowCallbackData *>(glfwGetWindowUserPointer(p_window))}
 
@@ -55,32 +59,32 @@ namespace toaster::knl
 		{
 			TST_GET_CALLBACK_DATA();
 			data->stateFlags |= EWindowStateFlagBits::eResized;
-			data->width      = static_cast<uint32>(p_width);
-			data->height     = static_cast<uint32>(p_height);
+			data->size       = {static_cast<uint32>(p_width), static_cast<uint32>(p_height)};
 		});
 
-		glfwSetKeyCallback(p_out_window.window, +[](GLFWwindow *p_window, int32 p_key, int32 p_scancode, int32 p_action, int32 p_mods) noexcept -> void
-		{
-			TST_GET_CALLBACK_DATA();
+		glfwSetKeyCallback(p_out_window.window,
+						   +[](GLFWwindow *p_window, int32 p_key, [[maybe_unused]] int32 p_scancode, int32 p_action, [[maybe_unused]] int32 p_mods) noexcept -> void
+						   {
+							   TST_GET_CALLBACK_DATA();
 
-			if (p_key == GLFW_KEY_UNKNOWN)
-				return;
+							   if (p_key == GLFW_KEY_UNKNOWN)
+								   return;
 
-			EKeyCode keycode{static_cast<EKeyCode>(p_key)};
+							   EKeyCode keycode{static_cast<EKeyCode>(p_key)};
 
-			if (p_action == GLFW_PRESS)
-			{
-				data->inputCtx.currentKeyStates.set(static_cast<uint64>(keycode));
-				TST_DISPATCH_EVENT(KeyPressEvent, keycode);
-			}
-			else if (p_action == GLFW_RELEASE)
-			{
-				data->inputCtx.currentKeyStates.clear(static_cast<uint64>(keycode));
-				TST_DISPATCH_EVENT(KeyReleaseEvent, keycode);
-			}
-		});
+							   if (p_action == GLFW_PRESS)
+							   {
+								   data->inputCtx.currentKeyStates.set(static_cast<uint64>(keycode));
+								   TST_DISPATCH_EVENT(KeyPressEvent, keycode);
+							   }
+							   else if (p_action == GLFW_RELEASE)
+							   {
+								   data->inputCtx.currentKeyStates.clear(static_cast<uint64>(keycode));
+								   TST_DISPATCH_EVENT(KeyReleaseEvent, keycode);
+							   }
+						   });
 
-		glfwSetMouseButtonCallback(p_out_window.window, +[](GLFWwindow *p_window, int32 p_button, int32 p_action, int32 p_mods) noexcept -> void
+		glfwSetMouseButtonCallback(p_out_window.window, +[](GLFWwindow *p_window, int32 p_button, int32 p_action, [[maybe_unused]] int32 p_mods) noexcept -> void
 		{
 			TST_GET_CALLBACK_DATA();
 			EMouseButton button{static_cast<EMouseButton>(p_button)};
@@ -88,12 +92,12 @@ namespace toaster::knl
 			if (p_action == GLFW_PRESS)
 			{
 				data->inputCtx.currentMouseStates.set(static_cast<uint64>(button));
-				// TST_DISPATCH_EVENT(MouseButtonPressEvent, button);
+				TST_DISPATCH_EVENT(MouseButtonPressEvent, button);
 			}
 			else if (p_action == GLFW_RELEASE)
 			{
 				data->inputCtx.currentMouseStates.clear(static_cast<uint64>(button));
-				// TST_DISPATCH_EVENT(MouseButtonReleaseEvent, button);
+				TST_DISPATCH_EVENT(MouseButtonReleaseEvent, button);
 			}
 		});
 
@@ -101,25 +105,35 @@ namespace toaster::knl
 		{
 			TST_GET_CALLBACK_DATA();
 
+			math::Vector new_mouse_pos{XMVectorSet(static_cast<float32>(p_xpos), static_cast<float32>(p_ypos), 0.0f, 0.0f)};
+
 			if (data->inputCtx.firstMouse)
 			{
-				data->inputCtx.mouseX     = static_cast<float32>(p_xpos);
-				data->inputCtx.mouseY     = static_cast<float32>(p_ypos);
+				XMStoreFloat2(&data->inputCtx.mousePos, new_mouse_pos);
 				data->inputCtx.firstMouse = false;
 			}
-			data->inputCtx.mouseDx += static_cast<float32>(p_xpos) - data->inputCtx.mouseX;
-			data->inputCtx.mouseDy += data->inputCtx.mouseY - static_cast<float32>(p_ypos);
 
-			data->inputCtx.mouseX = static_cast<float32>(p_xpos);
-			data->inputCtx.mouseY = static_cast<float32>(p_ypos);
+			math::Vector mouse_delta{XMLoadFloat2(&data->inputCtx.mouseDelta)};
+			math::Vector prev_mouse_pos{XMLoadFloat2(&data->inputCtx.mousePos)};
+
+			mouse_delta += prev_mouse_pos - new_mouse_pos;
+
+			XMStoreFloat2(&data->inputCtx.mouseDelta, mouse_delta);
+			XMStoreFloat2(&data->inputCtx.mousePos, new_mouse_pos);
 		});
 
 		glfwSetScrollCallback(p_out_window.window, +[](GLFWwindow *p_window, float64 p_x_offset, float64 p_y_offset) noexcept -> void
 		{
 			TST_GET_CALLBACK_DATA();
 
-			data->inputCtx.scrollX += static_cast<float32>(p_x_offset);
-			data->inputCtx.scrollY += static_cast<float32>(p_y_offset);
+			math::Vector delta_scroll{XMVectorSet(static_cast<float32>(p_x_offset), static_cast<float32>(p_y_offset), 0.0f, 0.0f)};
+			math::Vector scroll{XMLoadFloat2(&data->inputCtx.scroll)};
+
+			scroll += delta_scroll;
+
+			XMStoreFloat2(&data->inputCtx.scroll, scroll);
+
+			TST_DISPATCH_EVENT(MouseScrollEvent, data->inputCtx.scroll);
 		});
 
 		glfwSetCursorEnterCallback(p_out_window.window, +[](GLFWwindow *p_window, int32 p_entered) noexcept -> void
@@ -136,7 +150,7 @@ namespace toaster::knl
 
 			if (!p_focused) // Clear input states if the window has lost focus
 			{
-				input_clear_states(&data->inputCtx);
+				input_clear_states(data->inputCtx);
 				data->inputCtx.firstMouse = true;
 			}
 		});
@@ -145,11 +159,16 @@ namespace toaster::knl
 		{
 			TST_GET_CALLBACK_DATA();
 
-			Vector<String> filepaths(p_path_count);
-			for (uint32 i{0u}; i < static_cast<uint32>(p_path_count); ++i)
-				filepaths[i] = p_paths[i];
+			// Avoid vector copy overhead by constructing directly into the event's path container
+			WindowFileDropEvent event_type{};
 
-			TST_DISPATCH_EVENT(WindowFileDropEvent, filepaths);
+			event_type.filepaths.resize(p_path_count);
+			for (uint32 i{0u}; i < static_cast<uint32>(p_path_count); ++i)
+				event_type.filepaths[i] = p_paths[i];
+
+			Event event{&event_type, WindowFileDropEvent::c_eventType, false};
+			if (data->eventCb)
+				data->eventCb(event, data->eventCbUserData);
 		});
 
 		glfwSetWindowMaximizeCallback(p_out_window.window, +[](GLFWwindow *p_window, int32 p_maximised) noexcept -> void
@@ -157,6 +176,8 @@ namespace toaster::knl
 			TST_GET_CALLBACK_DATA();
 			data->stateFlags = (p_maximised) ? (data->stateFlags | EWindowStateFlagBits::eMaximised) : (data->stateFlags & ~EWindowStateFlagBits::eMaximised);
 			data->stateFlags &= ~EWindowStateFlagBits::eMinimised;
+
+			TST_DISPATCH_EVENT(WindowMaximizeEvent, static_cast<bool>(p_maximised));
 		});
 
 		glfwSetWindowIconifyCallback(p_out_window.window, +[](GLFWwindow *p_window, int32 p_iconified) noexcept -> void
@@ -164,6 +185,8 @@ namespace toaster::knl
 			TST_GET_CALLBACK_DATA();
 			data->stateFlags = (p_iconified) ? (data->stateFlags | EWindowStateFlagBits::eMinimised) : (data->stateFlags & ~EWindowStateFlagBits::eMinimised);
 			data->stateFlags &= ~EWindowStateFlagBits::eMaximised;
+
+			TST_DISPATCH_EVENT(WindowMinimizeEvent, static_cast<bool>(p_iconified));
 		});
 
 		#undef TST_GET_CALLBACK_DATA
@@ -183,7 +206,7 @@ namespace toaster::knl
 		p_out_window.surface   = gpu::surface_create(p_out_window.gpuCtx, hwnd);
 		p_out_window.swapchain = gpu::swapchain_create(p_out_window.gpuCtx, gpu::SwapchainDesc{
 														   .surface = p_out_window.surface,
-														   .initialExtent = {p_out_window.cbData.width, p_out_window.cbData.height},
+														   .initialExtent = p_out_window.cbData.size,
 														   .targetMinImageCount = 3u,
 														   .maxFramerate = gpu::c_uncappedFramerate,
 														   .lowLatencyEnable = true,
@@ -201,7 +224,7 @@ namespace toaster::knl
 		gpu::swapchain_destroy(p_window.gpuCtx, p_window.swapchain);
 		gpu::surface_destroy(p_window.gpuCtx, p_window.surface);
 
-		input_ctx_destroy(&p_window.cbData.inputCtx);
+		input_ctx_destroy(p_window.cbData.inputCtx);
 		glfwDestroyWindow(p_window.window);
 
 		p_window.window         = nullptr;
@@ -212,6 +235,9 @@ namespace toaster::knl
 
 	auto window_process_messages(Window &p_window) -> bool
 	{
+		// Set the current key states to the previous ones
+		input_update(p_window.cbData.inputCtx);
+
 		glfwPollEvents();
 		return !glfwWindowShouldClose(p_window.window);
 	}
@@ -224,20 +250,22 @@ namespace toaster::knl
 		if (window_is_invalid_size(p_window))
 			return false;
 
-		math::UInt2 current_size{p_window.cbData.width, p_window.cbData.height};
+		const math::UInt2 current_size{p_window.cbData.size};
 
 		if (!gpu::swapchain_resize(p_window.gpuCtx, p_window.swapchain, current_size))
 		{
-			WindowResizeEvent event{current_size};
-			if (p_window.cbData.eventCallback)
-				p_window.cbData.eventCallback(event, p_window.cbData.eventCallbackUserData);
+			WindowResizeEvent event_type{current_size};
+			Event             event{&event_type, EEventType::eWindowResize, false};
+			if (p_window.cbData.eventCb)
+				p_window.cbData.eventCb(event, p_window.cbData.eventCbUserData);
 			return false;
 		}
 
 		// Instead of dispatching the window resize from the GLFW callback, it is safer to do it here. As to not interfere with any Vulkan code.
-		WindowResizeEvent event{current_size};
-		if (p_window.cbData.eventCallback)
-			p_window.cbData.eventCallback(event, p_window.cbData.eventCallbackUserData);
+		WindowResizeEvent event_type{current_size};
+		Event             event{&event_type, EEventType::eWindowResize, false};
+		if (p_window.cbData.eventCb)
+			p_window.cbData.eventCb(event, p_window.cbData.eventCbUserData);
 
 		p_window.cbData.stateFlags &= ~EWindowStateFlagBits::eResized;
 		return true;
@@ -252,12 +280,14 @@ namespace toaster::knl
 			if (window_is_invalid_size(p_window))
 				return false;
 
-			const math::UInt2 current_size{window_get_size(p_window)};
+			const math::UInt2 current_size{p_window.cbData.size};
+
 			gpu::swapchain_resize(p_window.gpuCtx, p_window.swapchain, current_size);
 
-			WindowResizeEvent event{current_size};
-			if (p_window.cbData.eventCallback)
-				p_window.cbData.eventCallback(event, p_window.cbData.eventCallbackUserData);
+			WindowResizeEvent event_type{current_size};
+			Event             event{&event_type, EEventType::eWindowResize, false};
+			if (p_window.cbData.eventCb)
+				p_window.cbData.eventCb(event, p_window.cbData.eventCbUserData);
 
 			return false;
 		}
@@ -273,45 +303,27 @@ namespace toaster::knl
 			if (window_is_invalid_size(p_window))
 				return;
 
-			const math::UInt2 current_size{window_get_size(p_window)};
+			const math::UInt2 current_size{p_window.cbData.size};
+
 			gpu::swapchain_resize(p_window.gpuCtx, p_window.swapchain, current_size);
 
-			WindowResizeEvent event{current_size};
-			if (p_window.cbData.eventCallback)
-				p_window.cbData.eventCallback(event, p_window.cbData.eventCallbackUserData);
+			WindowResizeEvent event_type{current_size};
+			Event             event{&event_type, EEventType::eWindowResize, false};
+			if (p_window.cbData.eventCb)
+				p_window.cbData.eventCb(event, p_window.cbData.eventCbUserData);
 
 			p_window.cbData.stateFlags &= ~EWindowStateFlagBits::eResized;
-
-			return;
 		}
-
-		// Set the current key states to the previous ones
-		input_update(&p_window.cbData.inputCtx);
 	}
 
 	auto window_set_event_callback(Window &p_window, EventCallbackFn p_callback) -> void
 	{
-		p_window.cbData.eventCallback = p_callback;
+		p_window.cbData.eventCb = p_callback;
 	}
 
 	auto window_set_event_callback_user_data(Window &p_window, void *p_user_data) -> void
 	{
-		p_window.cbData.eventCallbackUserData = p_user_data;
-	}
-
-	auto window_is_resized(const Window &p_window) -> bool
-	{
-		return !!(p_window.cbData.stateFlags & EWindowStateFlagBits::eResized);
-	}
-
-	auto window_is_maximised(const Window &p_window) -> bool
-	{
-		return !!(p_window.cbData.stateFlags & EWindowStateFlagBits::eMaximised);
-	}
-
-	auto window_is_minimised(const Window &p_window) -> bool
-	{
-		return !!(p_window.cbData.stateFlags & EWindowStateFlagBits::eMinimised);
+		p_window.cbData.eventCbUserData = p_user_data;
 	}
 
 	auto window_is_fullscreen(const Window &p_window) -> bool
@@ -344,7 +356,7 @@ namespace toaster::knl
 	auto window_set_windowed(Window &p_window) -> void
 	{
 		if (window_is_fullscreen(p_window))
-			glfwSetWindowMonitor(p_window.window, nullptr, 0, 0, static_cast<int32>(p_window.cbData.width), static_cast<int32>(p_window.cbData.height), 0);
+			glfwSetWindowMonitor(p_window.window, nullptr, 0, 0, static_cast<int32>(p_window.cbData.size.x), static_cast<int32>(p_window.cbData.size.y), 0);
 	}
 
 	auto window_set_max_framerate(Window &p_window, uint32 p_max_framerate) -> void
@@ -352,25 +364,9 @@ namespace toaster::knl
 		gpu::swapchain_set_max_framerate(p_window.gpuCtx, p_window.swapchain, p_max_framerate);
 	}
 
-	auto window_is_invalid_size(const Window &p_window) -> bool
-	{
-		return p_window.cbData.width == 0u || p_window.cbData.height == 0u;
-	}
-
-	auto window_get_size(const Window &p_window) -> math::UInt2
-	{
-		return math::UInt2{p_window.cbData.width, p_window.cbData.height};
-	}
-
 	auto window_get_rendering_area_size(const Window &p_window) -> math::UInt2
 	{
 		return gpu::swapchain_get_extent(p_window.gpuCtx, p_window.swapchain);
-	}
-
-	auto window_get_aspect_ratio(const Window &p_window) -> float32
-	{
-		const math::UInt2 size{window_get_size(p_window)};
-		return static_cast<float32>(size.x) / static_cast<float32>(size.y);
 	}
 
 	auto window_get_hwnd(const Window &p_window) -> void *
