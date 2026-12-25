@@ -5,9 +5,9 @@ set(SRC
 add_executable(toaster_test WIN32 ${SRC})
 
 target_link_libraries(toaster_test PRIVATE
-		Toaster::ToastLib
+		Toaster::ToastMath
 		Toaster::ToastOS
-		Toaster::ToastKernel
+#		Toaster::ToastKernel
 #		ktx
 )
 

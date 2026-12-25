@@ -1,10 +1,8 @@
 #pragma once
 
 #include "toast_render.hpp"
-
 #include "toast_gpu/fwd.hpp"
-
-#include "toast_math/math_vector.hpp"
+#include "toast_math/api.hpp"
 
 namespace toaster::rnd
 {

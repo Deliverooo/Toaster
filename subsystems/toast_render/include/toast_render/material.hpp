@@ -7,7 +7,7 @@
 #include "toast_lib/array.hpp"
 #include "toast_lib/bit.h"
 
-#include "toast_math/math_vector.hpp"
+#include "toast_math/api.hpp"
 
 namespace toaster::rnd
 {

@@ -3,9 +3,6 @@
 #include "system_types.h"
 #include "toast_lib.hpp"
 
-#include <initializer_list>
-#include <memory>
-
 namespace toaster
 {
 	template<typename Type, uint64 Size>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <DirectXMath.h>
-using namespace DirectX; // This is probably the only socially acceptable 'using namespace' to do
+#include "toast_lib/array.hpp"
+#include "toast_lib/util_defines.hpp"
 
-#define TST_MATH_CALLCONV XM_CALLCONV
+#define TST_MATH_CALLCONV TST_VECTORCALL

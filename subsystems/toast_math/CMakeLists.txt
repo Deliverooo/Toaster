@@ -5,6 +5,8 @@ target_include_directories(ToastMath INTERFACE
 		$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 		$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
+target_link_libraries(ToastMath INTERFACE ToastLib)
+
 if (TOASTER_INSTALL)
 	install(TARGETS ToastMath
 			EXPORT ToasterTargets

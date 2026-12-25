@@ -5,7 +5,6 @@
 
 #include "api.hpp"
 #include "fwd.hpp"
-#include "toast_math/math_vector.hpp"
 
 namespace toaster::gpu
 {

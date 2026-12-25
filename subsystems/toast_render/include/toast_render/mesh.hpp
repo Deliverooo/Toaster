@@ -11,7 +11,7 @@
 #include "toast_lib/initialiser_list.hpp"
 #include "toast_lib/vector.hpp"
 
-#include "toast_math/math_vector.hpp"
+#include "toast_math/api.hpp"
 
 namespace toaster::rnd
 {
