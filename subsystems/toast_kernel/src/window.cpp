@@ -8,8 +8,22 @@
 #include <filesystem>
 
 #include <GLFW/glfw3.h>
-#define GLFW_EXPOSE_NATIVE_WIN32
+
+#ifdef TST_PLATFORM_WINDOWS
+
 #include <dwmapi.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+
+#elif defined(TST_PLATFORM_LINUX)
+
+#define GLFW_EXPOSE_NATIVE_WAYLAND
+
+#else
+
+#error "Unsupported platform"
+
+#endif
+
 #include <GLFW/glfw3native.h>
 
 #include "toast_lib/toast_assert.hpp"
@@ -105,33 +119,23 @@ namespace toaster::knl
 		{
 			TST_GET_CALLBACK_DATA();
 
-			math::Vector new_mouse_pos{XMVectorSet(static_cast<float32>(p_xpos), static_cast<float32>(p_ypos), 0.0f, 0.0f)};
+			const math::Float2 new_pos{static_cast<float32>(p_xpos), static_cast<float32>(p_ypos)};
 
 			if (data->inputCtx.firstMouse)
 			{
-				XMStoreFloat2(&data->inputCtx.mousePos, new_mouse_pos);
+				data->inputCtx.mousePos     = new_pos;
 				data->inputCtx.firstMouse = false;
 			}
 
-			math::Vector mouse_delta{XMLoadFloat2(&data->inputCtx.mouseDelta)};
-			math::Vector prev_mouse_pos{XMLoadFloat2(&data->inputCtx.mousePos)};
-
-			mouse_delta += prev_mouse_pos - new_mouse_pos;
-
-			XMStoreFloat2(&data->inputCtx.mouseDelta, mouse_delta);
-			XMStoreFloat2(&data->inputCtx.mousePos, new_mouse_pos);
+			data->inputCtx.mouseDelta += data->inputCtx.mousePos - new_pos;
+			data->inputCtx.mousePos = new_pos;
 		});
 
 		glfwSetScrollCallback(p_out_window.window, +[](GLFWwindow *p_window, float64 p_x_offset, float64 p_y_offset) noexcept -> void
 		{
 			TST_GET_CALLBACK_DATA();
 
-			math::Vector delta_scroll{XMVectorSet(static_cast<float32>(p_x_offset), static_cast<float32>(p_y_offset), 0.0f, 0.0f)};
-			math::Vector scroll{XMLoadFloat2(&data->inputCtx.scroll)};
-
-			scroll += delta_scroll;
-
-			XMStoreFloat2(&data->inputCtx.scroll, scroll);
+			data->inputCtx.scroll += { static_cast<float32>(p_x_offset), static_cast<float32>(p_y_offset)};
 
 			TST_DISPATCH_EVENT(MouseScrollEvent, data->inputCtx.scroll);
 		});
@@ -192,18 +196,30 @@ namespace toaster::knl
 		#undef TST_GET_CALLBACK_DATA
 		#undef TST_DISPATCH_EVENT
 
-		HWND hwnd{glfwGetWin32Window(p_out_window.window)};
-		TST_PERMA_ASSERT(hwnd);
+		#ifdef TST_PLATFORM_WINDOWS
+
+		HWND native_handle{glfwGetWin32Window(p_out_window.window)};
 
 		// Dark titlebar looks good.
 		bool32 use_dark_mode{true};
-		DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &use_dark_mode, sizeof(bool32));
+		DwmSetWindowAttribute(native_handle, DWMWA_USE_IMMERSIVE_DARK_MODE, &use_dark_mode, sizeof(bool32));
 
 		// Sharp corners may be more aerodynamic on lower-end GPUs.
 		uint32 corner_preference{DWMWCP_DONOTROUND};
 		DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_preference, sizeof(uint32));
 
-		p_out_window.surface   = gpu::surface_create(p_out_window.gpuCtx, hwnd);
+		#elif defined(TST_PLATFORM_LINUX)
+
+		struct wl_surface* native_handle{glfwGetWaylandWindow(p_out_window.window)};
+
+		#else
+
+		#error "Unknown platform"
+
+		#endif
+
+		p_out_window.surface   = gpu::surface_create(p_out_window.gpuCtx, native_handle);
+
 		p_out_window.swapchain = gpu::swapchain_create(p_out_window.gpuCtx, gpu::SwapchainDesc{
 														   .surface = p_out_window.surface,
 														   .initialExtent = p_out_window.cbData.size,
@@ -369,8 +385,22 @@ namespace toaster::knl
 		return gpu::swapchain_get_extent(p_window.gpuCtx, p_window.swapchain);
 	}
 
-	auto window_get_hwnd(const Window &p_window) -> void *
+	auto window_get_native_handle(const Window &p_window) -> void *
 	{
-		return glfwGetWin32Window(p_window.window);
+		#ifdef TST_PLATFORM_WINDOWS
+
+		HWND native_handle{glfwGetWin32Window(p_window.window)};
+
+		#elif defined(TST_PLATFORM_LINUX)
+
+		struct wl_surface* native_handle{glfwGetWaylandWindow(p_window.window)};
+
+		#else
+
+		#error "Unknown platform"
+
+		#endif
+
+		return native_handle;
 	}
 }

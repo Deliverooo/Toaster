@@ -13,13 +13,6 @@
 
 #include "toast_lib/atomic.hpp"
 
-#if 0
-#include <tracy/Tracy.hpp>
-#define TST_PROFILE_SCP_N(__name) ZoneScopedN(__name)
-#else
-#define TST_PROFILE_SCP_N(__name)
-#endif
-
 namespace toaster::gpu
 {
 	struct ResourceDescriptorHeap
@@ -125,7 +118,7 @@ namespace toaster::gpu
 	struct Surface
 	{
 		VkSurfaceKHR surface{nullptr};
-		HWND         hwnd{nullptr};
+		void* 	     nativeHandle{nullptr}; // HWND for windows, wayland surface for linux.
 	};
 
 	struct Swapchain
@@ -165,6 +158,12 @@ namespace toaster::gpu
 
 	struct GPUContext
 	{
+		#ifdef TST_PLATFORM_LINUX
+		
+		struct wl_display *waylandDisplay{nullptr};
+
+		#endif
+
 		VkAllocationCallbacks    allocatorCallbacks{}; // Allows me to use rpmalloc for Vulkan host memory allocations
 		VkInstance               vulkanInstance{nullptr};
 		VkDebugUtilsMessengerEXT debugMessenger{nullptr};
@@ -172,7 +171,7 @@ namespace toaster::gpu
 		VkDevice                 logicalDevice{nullptr};
 
 		VkPhysicalDeviceProperties2                 deviceProperties;
-		VkPhysicalDeviceDescriptorHeapPropertiesEXT descriptorHeapProperties;
+		VkPhysicalDeviceDescriptorHeapPropertiesEXT descriptorHeapProperties; // Useful to cache
 
 		VmaAllocator allocator{nullptr};
 
@@ -296,7 +295,7 @@ namespace toaster::gpu
 		return supports_all_required_device_extensions;
 	}
 
-	auto select_queue_family_indices(VkPhysicalDevice p_physical_device, TST_EARRAY(uint32, EQueueType) &p_out_indices, bool p_use_present) -> void
+	auto select_queue_family_indices(VkPhysicalDevice p_physical_device, TST_EARRAY(uint32, EQueueType) &p_out_indices, bool p_use_present, void* p_platform_data) -> void
 	{
 		uint32 queue_family_property_count;
 		vkGetPhysicalDeviceQueueFamilyProperties(p_physical_device, &queue_family_property_count, nullptr);
@@ -310,9 +309,20 @@ namespace toaster::gpu
 			const auto queue_flags{queue_family_properties[i].queueFlags};
 
 			// Get a queue that supports graphics, compute and presentation
-			if (queue_flags & VK_QUEUE_GRAPHICS_BIT && queue_flags & VK_QUEUE_COMPUTE_BIT && (p_use_present
-																								  ? vkGetPhysicalDeviceWin32PresentationSupportKHR(p_physical_device, i)
-																								  : true))
+			#ifdef TST_PLATFORM_WINDOWS
+			
+			const bool supports_present{p_use_present ? vkGetPhysicalDeviceWin32PresentationSupportKHR(p_physical_device, i) : true};
+		
+			#elif defined(TST_PLATFORM_LINUX)
+
+			const bool supports_present{p_use_present ? vkGetPhysicalDeviceWaylandPresentationSupportKHR(p_physical_device, i, static_cast<struct wl_display*>(p_platform_data)) : true};
+
+			#else
+			#error "Unknown platform!"
+			#endif
+
+			bool present_supported{};
+			if (queue_flags & VK_QUEUE_GRAPHICS_BIT && queue_flags & VK_QUEUE_COMPUTE_BIT && supports_present)
 			{
 				p_out_indices[EQueueType::eGraphics] = i;
 				p_out_indices[EQueueType::eCompute]  = i;
@@ -950,6 +960,7 @@ namespace toaster::gpu
 		ctx->enableDebugInfo                 = p_desc.enableDebugInfo;
 		ctx->usingSwapchain                  = p_desc.usingSwapchain;
 		ctx->maxConcurrentSwapchainWorkloads = p_desc.maxConcurrentSwapchainWorkloads;
+		ctx->waylandDisplay		     = static_cast<struct wl_display*>(p_desc.waylandDisplay);
 
 		for (uint32 i{0u}; i < c_queueCount; ++i)
 			mutex_create(ctx->queueMutexes[i]);
@@ -1021,7 +1032,16 @@ namespace toaster::gpu
 			if (p_desc.usingSwapchain)
 			{
 				required_extensions.emplace_back(VK_KHR_SURFACE_EXTENSION_NAME);
+
+				#ifdef TST_PLATFORM_WINDOWS
+
 				required_extensions.emplace_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+
+				#elif defined(TST_PLATFORM_LINUX)
+
+				required_extensions.emplace_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+
+				#endif
 			}
 			if (p_desc.enableDebugInfo)
 				required_extensions.emplace_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -1109,7 +1129,7 @@ namespace toaster::gpu
 			application_info.pApplicationName   = "Toaster_Application";
 			application_info.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
 			application_info.pEngineName        = "Toaster";
-			application_info.engineVersion      = VK_MAKE_VERSION(3, 0, 0);
+			application_info.engineVersion      = VK_MAKE_VERSION(3, 0, 1);
 			application_info.apiVersion         = VK_API_VERSION_1_4;
 
 			VkInstanceCreateInfo instance_create_info{};
@@ -1215,7 +1235,7 @@ namespace toaster::gpu
 				TST_LOG_INFO("Using physical device: {}\n", properties.deviceName);
 			}
 
-			select_queue_family_indices(ctx->physicalDevice, ctx->queueFamilyIndices, p_desc.usingSwapchain);
+			select_queue_family_indices(ctx->physicalDevice, ctx->queueFamilyIndices, p_desc.usingSwapchain, ctx->waylandDisplay);
 
 			if (ctx->queueFamilyIndices[EQueueType::eGraphics] == UINT32_MAX)
 			{
@@ -1461,7 +1481,14 @@ namespace toaster::gpu
 			vma_vulkan_functions.vkGetPhysicalDeviceMemoryProperties2KHR = vkGetPhysicalDeviceMemoryProperties2KHR;
 			vma_vulkan_functions.vkGetDeviceBufferMemoryRequirements     = vkGetDeviceBufferMemoryRequirements;
 			vma_vulkan_functions.vkGetDeviceImageMemoryRequirements      = vkGetDeviceImageMemoryRequirements;
+			
+			
+			#ifdef TST_PLATFORM_WINDOWS
+			
 			vma_vulkan_functions.vkGetMemoryWin32HandleKHR               = vkGetMemoryWin32HandleKHR;
+			
+			#endif
+
 			vma_vulkan_functions.vkGetPhysicalDeviceProperties2KHR       = vkGetPhysicalDeviceProperties2KHR;
 
 			VmaAllocatorCreateInfo allocator_create_info{};
@@ -3572,14 +3599,19 @@ namespace toaster::gpu
 		});
 	}
 
-	auto surface_create(GPUContext *p_ctx, void *p_hwnd) -> SurfaceHandle
+	auto surface_create(GPUContext *p_ctx, void *p_native_handle) -> SurfaceHandle
 	{
 		if (!p_ctx->usingSwapchain)
 		{
-			TST_PERMA_ASSERT_MSG(false, "I can only create surfaces if you are using the swapchain");
+			TST_LOG_ERROR("Attempted to create surface with GPUContext created without GPUContextDesc::usingSwapchain.");
 			return nullptr;
 		}
-
+		
+		VkSurfaceKHR surface{nullptr};
+		
+		// Create the surface from the Win32 HWND.
+		#ifdef TST_PLATFORM_WINDOWS
+		
 		const auto hwnd{static_cast<HWND>(p_hwnd)};
 
 		VkWin32SurfaceCreateInfoKHR surface_create_info{};
@@ -3588,11 +3620,29 @@ namespace toaster::gpu
 		surface_create_info.hwnd      = hwnd;
 		surface_create_info.hinstance = GetModuleHandle(nullptr);
 
-		VkSurfaceKHR surface;
 		TST_GPU_VK_CHECK_RESULT_MSG(vkCreateWin32SurfaceKHR(p_ctx->vulkanInstance, &surface_create_info, &p_ctx->allocatorCallbacks, &surface),
 									"Failed to create window surface!");
 
-		return p_ctx->surfaces.emplace(Surface{surface, hwnd});
+		
+		#elif defined(TST_PLATFORM_LINUX)
+		
+		VkWaylandSurfaceCreateInfoKHR surface_create_info{};
+		surface_create_info.sType = STYPE(WAYLAND_SURFACE_CREATE_INFO_KHR);
+		surface_create_info.pNext = nullptr;
+		surface_create_info.display = p_ctx->waylandDisplay;
+		surface_create_info.surface = static_cast<struct wl_surface*>(p_native_handle);
+
+		TST_GPU_VK_CHECK_RESULT_MSG(vkCreateWaylandSurfaceKHR(p_ctx->vulkanInstance, &surface_create_info, &p_ctx->allocatorCallbacks, &surface),
+									"Failed to create window surface!");
+
+
+		#else
+
+		#error "Unknown Platform"
+
+		#endif
+
+		return p_ctx->surfaces.emplace(Surface{surface, p_native_handle});
 	}
 
 	auto surface_destroy(GPUContext *p_ctx, SurfaceHandle p_surface) -> void
@@ -4267,8 +4317,6 @@ namespace toaster::gpu
 
 	auto swapchain_wait_for_framerate(GPUContext *p_ctx, SwapchainHandle p_swapchain) -> void
 	{
-		TST_PROFILE_SCP_N("swapchain_wait_for_framerate");
-
 		Swapchain &swapchain{p_ctx->swapchains[p_swapchain]};
 		TST_PERMA_ASSERT_MSG(swapchain.lowLatencyEnable, "Swapchain was not created with lowLatencyEnable");
 		if (!swapchain.swapchain)
@@ -4291,7 +4339,7 @@ namespace toaster::gpu
 		wait_info.pValues        = &swapchain.sleepSignalValue;
 		wait_info.flags          = 0u;
 		// Keep a stalled latency signal from preventing the window event loop from running.
-		const VkResult wait_result{vkWaitSemaphores(p_ctx->logicalDevice, &wait_info, INFINITE)};
+		const VkResult wait_result{vkWaitSemaphores(p_ctx->logicalDevice, &wait_info, UINT64_MAX)};
 		if (wait_result != VK_TIMEOUT)
 			TST_GPU_VK_CHECK_RESULT_MSG(wait_result, "Failed to wait on swapchain latency semaphore");
 	}
@@ -4375,8 +4423,6 @@ namespace toaster::gpu
 	auto swapchain_submit_and_present(GPUContext *p_ctx, InitialiserList<const SwapchainHandle> p_swapchains, InitialiserList<const CommandListHandle> p_cmd_lists,
 									  const SemaphoreSubmitInfo &p_signal_semaphore_info, InitialiserList<const SemaphoreSubmitInfo> p_wait_semaphore_infos) -> bool
 	{
-		TST_PROFILE_SCP_N("swapchain_submit_and_present");
-
 		Vector<VkSemaphoreSubmitInfo> wait_infos(p_swapchains.size() + p_wait_semaphore_infos.size());
 		Vector<VkSemaphoreSubmitInfo> signal_infos(p_swapchains.size() + 1ull);
 		Vector<VkSemaphore>           render_finished_semaphores(p_swapchains.size());
@@ -4489,8 +4535,6 @@ namespace toaster::gpu
 	auto swapchain_submit_and_present(GPUContext *p_ctx, SwapchainHandle p_swapchain, CommandListHandle p_cmd_list, const SemaphoreSubmitInfo &p_signal_semaphore_info,
 									  InitialiserList<const SemaphoreSubmitInfo> p_wait_semaphore_infos) -> bool
 	{
-		TST_PROFILE_SCP_N("swapchain_submit_and_present");
-
 		Swapchain &  swapchain{p_ctx->swapchains[p_swapchain]};
 		CommandList &cmd{p_ctx->commandLists[p_cmd_list]};
 		TST_ASSERT((cmd.flags & EInternalCommandListFlagBits::eOpen));
@@ -4574,10 +4618,7 @@ namespace toaster::gpu
 			custom_submit_info.deviceIndex = 0u;
 		}
 
-		{
-			TST_PROFILE_SCP_N("submit");
-			submit(p_ctx, EQueueType::eGraphics, p_cmd_list, wait_infos, signal_infos);
-		}
+		submit(p_ctx, EQueueType::eGraphics, p_cmd_list, wait_infos, signal_infos);
 
 		VkLatencySubmissionPresentIdNV present_id_info_nv{};
 		present_id_info_nv.sType     = STYPE(LATENCY_SUBMISSION_PRESENT_ID_NV);
@@ -4595,11 +4636,7 @@ namespace toaster::gpu
 		present_info.pResults           = nullptr;
 
 		VkResult result;
-		{
-			TST_PROFILE_SCP_N("vkQueuePresentKHR");
-
-			result = vkQueuePresentKHR(p_ctx->queues[EQueueType::eGraphics], &present_info);
-		}
+		result = vkQueuePresentKHR(p_ctx->queues[EQueueType::eGraphics], &present_info);
 
 		++swapchain.nextPresentId;
 

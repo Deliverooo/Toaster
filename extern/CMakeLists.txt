@@ -1,5 +1,6 @@
 include(FetchContent)
 
+if (TOASTER_USE_RPMALLOC)
 #rpmalloc ---
 FetchContent_Declare(
 		rpmalloc
@@ -9,6 +10,11 @@ FetchContent_MakeAvailable(rpmalloc)
 
 add_library(rpmalloc SHARED)
 add_library(rpmalloc::rpmalloc ALIAS rpmalloc)
+
+if (LINUX)
+	find_package(Threads REQUIRED)
+	target_link_libraries(rpmalloc PRIVATE Threads::Threads)
+endif()
 
 target_sources(rpmalloc PRIVATE "${rpmalloc_SOURCE_DIR}/rpmalloc/rpmalloc.c")
 target_include_directories(rpmalloc PUBLIC
@@ -38,6 +44,8 @@ if (TOASTER_INSTALL)
 	)
 endif ()
 #rpmalloc ---
+
+endif()
 
 #stb ---
 add_subdirectory(stb)
@@ -81,7 +89,7 @@ FetchContent_Declare(
 		URL https://github.com/zeux/volk/archive/refs/heads/master.zip
 )
 FetchContent_MakeAvailable(volk)
-target_compile_definitions(volk PUBLIC "VK_USE_PLATFORM_WIN32_KHR")
+target_compile_definitions(volk PUBLIC "$<$<PLATFORM_ID:Windows>:VK_USE_PLATFORM_WIN32_KHR>" "$<$<PLATFORM_ID:Linux>:VK_USE_PLATFORM_WAYLAND_KHR>")
 #Volk ---
 
 #GLFW ---

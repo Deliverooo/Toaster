@@ -2,16 +2,20 @@ set(SRC
 		main.cpp
 )
 
-add_executable(toaster_test WIN32 ${SRC})
+add_executable(toaster_test ${SRC})
+
+tst_add_default_compile_definitions(toaster_test)
+
+add_compile_definitions(TST_DEBUG=1)
 
 target_link_libraries(toaster_test PRIVATE
 		Toaster::ToastMath
-		Toaster::ToastOS
-#		Toaster::ToastKernel
-#		ktx
-)
+		Toaster::ToastGPU
+		Toaster::ToastKernel
+		glfw
+	)
 
-find_package(Vulkan REQUIRED COMPONENTS dxc glslangValidator shaderc_combined SPIRV-Tools)
+find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
 
 set(SHADER_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
 set(SHADER_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/shader_headers)

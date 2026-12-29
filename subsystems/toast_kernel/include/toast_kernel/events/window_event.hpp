@@ -3,6 +3,8 @@
 #include "event.hpp"
 #include "toast_lib/vector.hpp"
 
+#include <filesystem>
+
 namespace toaster::knl
 {
 	struct TST_KERNEL_API WindowCloseEvent

@@ -94,5 +94,5 @@ namespace toaster::knl
 		return static_cast<float32>(p_window.cbData.size.x) / static_cast<float32>(p_window.cbData.size.y);
 	}
 
-	auto TST_KERNEL_API window_get_hwnd(const Window &p_window) -> void *; // HWND
+	auto TST_KERNEL_API window_get_native_handle(const Window &p_window) -> void *; // HWND or wl_surface*
 }

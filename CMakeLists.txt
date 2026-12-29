@@ -24,10 +24,14 @@ project(Toaster LANGUAGES C CXX)
 macro(tst_add_default_compile_definitions p_target)
 	target_compile_definitions(${p_target} PUBLIC "_HAS_EXCEPTIONS=0" "NOMINMAX")
 	target_compile_definitions(${p_target} PUBLIC "$<$<CONFIG:Debug>:TST_DEBUG=1>" "$<$<CONFIG:Release>:TST_DEBUG=0>")
+
+	target_compile_definitions(${p_target} PUBLIC "$<$<PLATFORM_ID:Windows>:TST_PLATFORM_WINDOWS> $<$<PLATFORM_ID:Linux>:TST_PLATFORM_LINUX>")
 endmacro()
 
 macro(tst_add_default_compile_options p_target)
-	target_compile_options(${p_target} PUBLIC "/experimental:c11atomics" "/MP" "/wd4251")
+	if (MSVC)
+		target_compile_options(${p_target} PUBLIC "/experimental:c11atomics" "/MP" "/wd4251")
+	endif()
 endmacro()
 
 set(CXX_FLAGS)
@@ -41,7 +45,9 @@ endif ()
 set(CMAKE_CXX_FLAGS ${CXX_FLAGS})
 
 option(TOASTER_INSTALL "Generate install targets for toaster" ON)
-option(TOASTER_USE_RPMALLOC "Use rpmalloc for memory allocations" ON)
+
+# TODO: For Linux systems (Arch btw), the CMake won't build with rpmalloc enabled :(
+option(TOASTER_USE_RPMALLOC "Use rpmalloc for memory allocations" $<IF:LINUX,OFF,ON>)
 option(TOASTER_BUILD_TEST "Build the Toaster test (Requires the Vulkan SDK for glslangValidator shader compilation)" ON)
 option(TST_BUILD_SHARED_LIBS "Compile ToastGPU, ToastRender and ToastKernel as shared libraries" OFF)
 

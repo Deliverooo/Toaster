@@ -1,3 +1,5 @@
+#include <unordered_map>
+
 #include "toast_gpu/allocation.hpp"
 #include "toast_lib/pool.hpp"
 

@@ -19,7 +19,11 @@ target_sources(ToastGPU PRIVATE ${GPU_SRC})
 target_link_libraries(ToastGPU PUBLIC Toaster::ToastLib Toaster::ToastMath)
 target_link_libraries(ToastGPU PRIVATE Vulkan::Headers volk::volk VulkanMemoryAllocator)
 
-target_compile_definitions(ToastGPU PRIVATE "VK_NO_PROTOTYPES" "VK_USE_PLATFORM_WIN32_KHR")
+target_compile_definitions(ToastGPU PRIVATE 
+	"VK_NO_PROTOTYPES"
+	"$<$<PLATFORM_ID:Windows>:VK_USE_PLATFORM_WIN32_KHR>" 
+	"$<$<PLATFORM_ID:Linux>:VK_USE_PLATFORM_WAYLAND_KHR>"
+)
 target_compile_definitions(ToastGPU PUBLIC TST_GPU_BUILD_DLL)
 target_compile_definitions(ToastGPU PRIVATE TST_GPU_DLL_EXPORT)
 

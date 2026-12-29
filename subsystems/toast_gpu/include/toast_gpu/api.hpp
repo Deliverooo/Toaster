@@ -716,6 +716,12 @@ namespace toaster::gpu
 
 		// I think this can differ from the max frames in flight, but I wouldn't risk it.
 		uint32 maxConcurrentSwapchainWorkloads{3u}; // Basically another name for the frame index. I don't want to mention the word 'frame' because there is <frame.hpp>
+		
+		#ifdef TST_PLATFORM_LINUX
+		// In order to check for presentation support before surface creation, we need a pointer to the wayland display.
+		// Obviously, this only matters if "usingSwapchain" is true.
+		void* waylandDisplay{nullptr};
+		#endif
 	};
 
 	struct GPUContext;
@@ -953,17 +959,25 @@ namespace toaster::gpu
 
 	#pragma endregion
 
-	// I am NOT getting something like GLFW involved at this level. Just pass in the raw HWND.
-	// For GLFW users: #define GLFW_EXPOSE_NATIVE_WIN32
-	//				   #include <GLFW/glfw3native.h>
-	//				   ...
-	//				   namespace tst = toaster;
-	//				   tst::gpu::SurfaceHandle surface{tst::gpu::createSurface(glfwGetWin32Window(the_window_that_you_have_probably_already_created_by_this_point))};
+	// I am NOT getting something like GLFW involved at this level. Just pass in the raw HWND/wl_surface*.
+	//
+	// For GLFW users on Windows:
+	// #define GLFW_EXPOSE_NATIVE_WIN32
+	// #include <GLFW/glfw3native.h>
+	// ...
+	// gpu::SurfaceHandle surface{gpu::createSurface(glfwGetWin32Window(the_window_that_you_have_probably_already_created_by_this_point))};
+	//
+	// For GLFW users on linux:
+	// #define GLFW_EXPOSE_NATIVE_WAYLAND
+	// #include <GLFW/glfw3native.h>
+	// ...
+	// gpu::SurfaceHandle surface{gpu::surface_create(ctx, glfwGetWaylandWindow(the_window_that_you_have_probably_already_created_by_this_point)};
+	//
 	// I thought I could be smart and cache the surface caps for the vk::SurfaceKHR. Yeh, apparently that is actually not safe at all because the surface is a way for
 	// Vulkan to interface with your window. It is not in any way tied to one specific monitor.
 	// So if Hypothetically, you were to drag the window from one 4k 670Hz monitor over to another 720p 60Hz monitor. The physical surface capabilities which
 	// the monitor supports would obviously change. This means that caching them is out of the question... :(
-	[[nodiscard]] auto TST_GPU_API surface_create(GPUContext *p_ctx, void *p_hwnd) -> SurfaceHandle;
+	[[nodiscard]] auto TST_GPU_API surface_create(GPUContext *p_ctx, void *p_native_handle) -> SurfaceHandle;
 	auto TST_GPU_API               surface_destroy(GPUContext *p_ctx, SurfaceHandle p_surface) -> void;
 
 	#pragma region synchronisation

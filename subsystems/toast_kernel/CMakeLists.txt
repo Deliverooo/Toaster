@@ -1,7 +1,6 @@
 set(KERNEL_SRC
 		${CMAKE_CURRENT_SOURCE_DIR}/src/input.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/src/window.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/src/camera.cpp
 )
 
 if (TST_BUILD_SHARED_LIBS)
@@ -18,8 +17,8 @@ target_include_directories(ToastKernel PUBLIC
 
 target_sources(ToastKernel PRIVATE ${KERNEL_SRC})
 
-target_link_libraries(ToastKernel PUBLIC Toaster::ToastRender)
-target_link_libraries(ToastKernel PRIVATE dwmapi glfw)
+target_link_libraries(ToastKernel PUBLIC Toaster::ToastGPU)
+target_link_libraries(ToastKernel PRIVATE $<$<PLATFORM_ID:Windows>:dwmapi> glfw)
 
 if (TST_BUILD_SHARED_LIBS)
 	target_compile_definitions(ToastKernel PUBLIC TST_KERNEL_BUILD_DLL)

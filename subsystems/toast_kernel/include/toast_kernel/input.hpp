@@ -3,7 +3,7 @@
 #include "toast_kernel.hpp"
 #include "toast_lib/bit.h"
 #include "toast_lib/system_types.h"
-#include "toast_math/math_vector.hpp"
+#include "toast_math/api.hpp"
 
 namespace toaster::knl
 {
@@ -195,9 +195,9 @@ namespace toaster::knl
 	void TST_KERNEL_API input_update(InputContext &p_input_ctx);
 	void TST_KERNEL_API input_clear_states(InputContext &p_input_ctx);
 
-	auto TST_KERNEL_API TST_MATH_CALLCONV input_get_mouse_pos(const InputContext &p_input_ctx) -> math::Vector;
-	auto TST_KERNEL_API TST_MATH_CALLCONV input_get_mouse_delta_pos(const InputContext &p_input_ctx) -> math::Vector;
-	auto TST_KERNEL_API TST_MATH_CALLCONV input_get_mouse_scroll(const InputContext &p_input_ctx) -> math::Vector;
+	auto TST_KERNEL_API input_get_mouse_pos(const InputContext &p_input_ctx) -> math::Float2;
+	auto TST_KERNEL_API input_get_mouse_delta_pos(const InputContext &p_input_ctx) -> math::Float2;
+	auto TST_KERNEL_API input_get_mouse_scroll(const InputContext &p_input_ctx) -> math::Float2;
 
-	auto TST_KERNEL_API TST_MATH_CALLCONV input_set_mouse_pos(InputContext &p_input_ctx, math::Vector p_mouse_pos) -> void;
+	auto TST_KERNEL_API input_set_mouse_pos(InputContext &p_input_ctx, math::Float2 p_mouse_pos) -> void;
 }

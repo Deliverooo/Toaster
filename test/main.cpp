@@ -3,19 +3,23 @@
 
 #include <toast_lib/core_basic.hpp>
 
-#include <toast_os/console.hpp>
-#include <toast_os/entry_points.hpp>
+//#include <toast_os/console.hpp>
+//#include <toast_os/entry_points.hpp>
 
-// #include <toast_gpu/api.hpp>
-// #include <toast_gpu/upload.hpp>
-//
+ #include <toast_gpu/api.hpp>
+ #include <toast_gpu/upload.hpp>
+
 // #include "toast_render/mesh.hpp"
-// #include "toast_gpu/allocation.hpp"
-// #include "toast_gpu/frame.hpp"
-// #include "toast_kernel/window.hpp"
-// #include "toast_kernel/events/event.hpp"
-// #include "toast_kernel/events/window_event.hpp"
+ #include "toast_gpu/allocation.hpp"
+ #include "toast_gpu/frame.hpp"
+ #include "toast_kernel/window.hpp"
+ #include "toast_kernel/events/event.hpp"
+ #include "toast_kernel/events/window_event.hpp"
 // #include "toast_render/material.hpp"
+
+#include <GLFW/glfw3.h>
+#define GLFW_EXPOSE_NATIVE_WAYLAND
+#include <GLFW/glfw3native.h>
 
 #include <toast_math/api.hpp>
 
@@ -24,13 +28,13 @@ using namespace toaster;
 #include <test.mesh.h>
 #include <test.frag.h>
 
-TST_OS_WINMAIN()
+auto main(int32 p_argc, char **p_argv) -> int32
 {
 	Allocator allocator{};
 	allocator_create(allocator);
 
-	os::OutputConsole output_console{};
-	os::output_console_create(output_console, L"Toaster Test Output");
+	//os::OutputConsole output_console{};
+	//os::output_console_create(output_console, L"Toaster Test Output");
 
 	math::Float4 vector{1.0f, 2.0f, 3.0f, 4.0f};
 	math::Float4 vector_1{5.0f, 6.0f, 7.0f, 8.0f};
@@ -44,7 +48,7 @@ TST_OS_WINMAIN()
 
 	TST_LOG_INFO("Vector: [{}, {}, {}, {}]", vector.x, vector.y, vector.z, vector.w);
 
-	#if 0
+	#if 1
 
 	struct Application; struct AppLayer
 	{
@@ -80,18 +84,23 @@ TST_OS_WINMAIN()
 	}; Application app;
 
 	{
+
+		knl::window_init_api();
+
 		// Create the GPU contexts
-		app.gpuCtx = gpu::gpu_ctx_create(gpu::GPUContextDesc{
-											 .enableDebugInfo = TST_DEBUG,
-											 .usingSwapchain = true,
-											 .maxConcurrentSwapchainWorkloads = c_max_frames_in_flight
-										 });
+		gpu::GPUContextDesc gpu_ctx_desc{};
+		gpu_ctx_desc.enableDebugInfo = TST_DEBUG;
+		gpu_ctx_desc.usingSwapchain = true;
+		gpu_ctx_desc.maxConcurrentSwapchainWorkloads = c_max_frames_in_flight;
+		gpu_ctx_desc.waylandDisplay = glfwGetWaylandDisplay();
+		
+		app.gpuCtx = gpu::gpu_ctx_create(gpu_ctx_desc);
+
 		app.frameCtx     = gpu::frame_ctx_create(app.gpuCtx, gpu::FrameContextDesc{.maxFramesInFlight = c_max_frames_in_flight});
 		app.allocCtx     = gpu::allocation_ctx_create();
 		app.uploadCtx    = gpu::upload_ctx_create(app.gpuCtx, app.allocCtx, gpu::UploadContextDesc{.maxAllocationCommandLists = 2u});
 		app.resourceHeap = gpu::resource_descriptor_heap_create(app.gpuCtx, {128u, 128u});
 		app.samplerHeap  = gpu::sampler_descriptor_heap_create(app.gpuCtx, {8u});
-		knl::window_init_api();
 		knl::WindowDesc window_desc{};
 		window_desc.title          = "Toaster Test";
 		window_desc.size           = {1920u, 1080u};
@@ -117,9 +126,6 @@ TST_OS_WINMAIN()
 		};
 		struct TestLayer
 		{
-			rnd::MeshManager *    meshMngr;
-			rnd::MaterialManager *materialMngr;
-
 			RenderTexture testTexture;
 
 			gpu::ShaderHandle meshShader;
@@ -144,81 +150,6 @@ TST_OS_WINMAIN()
 			layer->testTexture.texture            = gpu::texture_register_null(gpu_ctx);
 			layer->testTexture.stateTracker       = gpu::state_tracker_register(upload_ctx, 1u);
 			layer->testTexture.shaderReadHeapSlot = gpu::resource_descriptor_heap_alloc_texture_slot(gpu_ctx, resource_heap);
-
-			// {
-			// 	std::filesystem::path texture_path{R"(C:\dev\Orbos_Exile\resources\textures\olive_delights.ktx2)"};
-			//
-			// 	ktxTexture *texture{nullptr};
-			//
-			// 	KTX_error_code result = ktxTexture_CreateFromNamedFile(texture_path.string().c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
-			//
-			// 	if (result != KTX_SUCCESS)
-			// 		TST_PERMA_ASSERT(false);
-			//
-			// 	if (texture->classId != ktxTexture2_c)
-			// 	{
-			// 		TST_PERMA_ASSERT(false);
-			// 		ktxTexture_Destroy(texture);
-			// 	}
-			//
-			// 	ktxTexture2 *kTexture2 = reinterpret_cast<ktxTexture2 *>(texture);
-			//
-			// 	if (ktxTexture2_NeedsTranscoding(kTexture2))
-			// 	{
-			// 		ktx_transcode_fmt_e targetFormat = KTX_TTF_BC7_RGBA;
-			//
-			// 		result = ktxTexture2_TranscodeBasis(kTexture2, targetFormat, 0);
-			// 		if (result != KTX_SUCCESS)
-			// 		{
-			// 			TST_PERMA_ASSERT(false);
-			// 			ktxTexture_Destroy(texture);
-			// 		}
-			// 	}
-			// 	uint32_t width        = kTexture2->baseWidth;
-			// 	uint32_t height       = kTexture2->baseHeight;
-			// 	uint32_t numMipLevels = kTexture2->numLevels;
-			// 	uint32_t vkFormat     = kTexture2->vkFormat;
-			//
-			// 	gpu::TextureDesc texture_desc{};
-			// 	texture_desc.extent      = {width, height, 1u};
-			// 	texture_desc.mipCount    = numMipLevels;
-			// 	texture_desc.layerCount  = 1u;
-			// 	texture_desc.type        = gpu::ETextureType::e2D;
-			// 	texture_desc.sampleCount = gpu::ESampleCount::e1;
-			// 	texture_desc.format      = gpu::format_from_vk_format(vkFormat);
-			// 	texture_desc.usage       = gpu::ETextureUsageFlagBits::eSampled | gpu::ETextureUsageFlagBits::eTransferSrc | gpu::ETextureUsageFlagBits::eTransferDst;
-			//
-			// 	gpu::texture_create_into(gpu_ctx, layer->testTexture.texture, texture_desc);
-			// 	gpu::resource_descriptor_heap_write_texture(gpu_ctx, resource_heap, layer->testTexture.shaderReadHeapSlot, layer->testTexture.texture, false);
-			//
-			// 	std::vector<gpu::BufferTextureCopyRegion> bufferCopyRegions(numMipLevels);
-			// 	for (uint32 level{0u}; level < numMipLevels; ++level)
-			// 	{
-			// 		ktx_size_t offset = 0;
-			// 		ktxTexture_GetImageOffset(texture, level, 0, 0, &offset);
-			//
-			// 		auto &copy_region{bufferCopyRegions[level]};
-			//
-			// 		copy_region.bufferOffset                  = offset;
-			// 		copy_region.textureSubresource.mipLevel   = level;
-			// 		copy_region.textureSubresource.baseLayer  = 0;
-			// 		copy_region.textureSubresource.layerCount = 1;
-			// 		copy_region.textureExtent.x               = std::max(1u, width >> level);
-			// 		copy_region.textureExtent.y               = std::max(1u, height >> level);
-			// 		copy_region.textureExtent.z               = 1;
-			// 	}
-			//
-			// 	gpu::TextureUploadDesc texture_upload_desc{};
-			// 	texture_upload_desc.data          = texture->pData;
-			// 	texture_upload_desc.size          = ktxTexture_GetDataSize(texture);
-			// 	texture_upload_desc.uploadRegions = bufferCopyRegions;
-			//
-			// 	gpu::upload_data_to_textures(upload_ctx, layer->testTexture.texture, texture_upload_desc, layer->testTexture.stateTracker);
-			//
-			// 	ktxTexture_Destroy(texture);
-			//
-			// 	gpu::state_tracker_wait_for(upload_ctx, layer->testTexture.stateTracker);
-			// }
 
 			layer->samplerHeapId = gpu::sampler_descriptor_heap_alloc_sampler_slot(gpu_ctx, p_app.samplerHeap);
 
@@ -259,65 +190,10 @@ TST_OS_WINMAIN()
 				layer->pixelShader = shaders[1u];
 			}
 
-			layer->meshMngr     = rnd::mesh_mngr_create({gpu_ctx, p_app.allocCtx, upload_ctx, p_app.frameCtx, resource_heap});
-			layer->materialMngr = rnd::material_mngr_create({gpu_ctx, p_app.allocCtx, upload_ctx, p_app.frameCtx, resource_heap, c_max_frames_in_flight, 128u});
-
-	#if 0
-	{
-		ast::RawSubmeshData raw_data{};
-		raw_data.materialIndex = 0u;
-
-		raw_data.vertices = {
-			{{-0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {}, {}, {0.0f, 0.0f}},
-			{{0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {}, {}, {1.0f, 0.0f}},
-			{{0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {}, {}, {1.0f, 1.0f}},
-			{{-0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {}, {}, {0.0f, 1.0f}},
-			{{0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {}, {}, {0.0f, 0.0f}},
-			{{-0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {}, {}, {1.0f, 0.0f}},
-			{{-0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {}, {}, {1.0f, 1.0f}},
-			{{0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {}, {}, {0.0f, 1.0f}},
-			{{-0.5f, -0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}, {}, {}, {0.0f, 0.0f}},
-			{{-0.5f, -0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}, {}, {}, {1.0f, 0.0f}},
-			{{-0.5f, 0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}, {}, {}, {1.0f, 1.0f}},
-			{{-0.5f, 0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}, {}, {}, {0.0f, 1.0f}},
-			{{0.5f, -0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, {}, {}, {0.0f, 0.0f}},
-			{{0.5f, -0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}, {}, {}, {1.0f, 0.0f}},
-			{{0.5f, 0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}, {}, {}, {1.0f, 1.0f}},
-			{{0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, {}, {}, {0.0f, 1.0f}},
-			{{-0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}, {}, {}, {0.0f, 0.0f}},
-			{{0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}, {}, {}, {1.0f, 0.0f}},
-			{{0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}, {}, {}, {1.0f, 1.0f}},
-			{{-0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}, {}, {}, {0.0f, 1.0f}},
-			{{-0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}, {}, {}, {0.0f, 0.0f}},
-			{{0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}, {}, {}, {1.0f, 0.0f}},
-			{{0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}, {}, {}, {1.0f, 1.0f}},
-			{{-0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}, {}, {}, {0.0f, 1.0f}}
-		};
-
-		raw_data.indices = {0, 1, 2, 2, 3, 0, 4, 5, 6, 6, 7, 4, 8, 9, 10, 10, 11, 8, 12, 13, 14, 14, 15, 12, 16, 17, 18, 18, 19, 16, 20, 21, 22, 22, 23, 20};
-
-		Vector<rnd::MeshVertex> final_vertices;
-		Vector<rnd::Meshlet>    meshlets;
-		Vector<uint32>          meshlet_vertices;
-		Vector<uint8>           meshlet_triangles;
-		ast::generate_geometry_data(raw_data, final_vertices, meshlets, meshlet_vertices, meshlet_triangles);
-
-		rnd::MaterialHandle material{rnd::material_create(layer->materialMngr)};
-
-		rnd::StaticMeshGeometryData geometry_data{};
-		geometry_data.vertices        = final_vertices;
-		geometry_data.meshlets        = meshlets;
-		geometry_data.meshletVertices = meshlet_vertices;
-		geometry_data.meshletIndices  = meshlet_triangles;
-		geometry_data.materials       = {&material, 1u};
-		geometry_data.boundingSphere  = {0.0f, 0.0f, 0.0f, 1.0f};
-
-		gpu::StateTrackerHandle static_mesh_state_tracker{gpu::state_tracker_register(upload_ctx, 1u)};
-		rnd::StaticMeshHandle   static_mesh{rnd::static_mesh_create(layer->meshMngr, static_mesh_state_tracker, geometry_data)};
-		gpu::state_tracker_wait_for(upload_ctx, static_mesh_state_tracker);
-	}
-	#endif
-		}; app_layer.destroyFn = +[](Application &p_app, void *p_layer) mutable -> void
+		
+	};
+	
+	app_layer.destroyFn = +[](Application &p_app, void *p_layer) mutable -> void
 	{
 		auto layer{static_cast<TestLayer *>(p_layer)};
 
@@ -325,9 +201,6 @@ TST_OS_WINMAIN()
 		gpu::UploadContext *                    upload_ctx{p_app.uploadCtx};
 		const gpu::ResourceDescriptorHeapHandle resource_heap{p_app.resourceHeap};
 		const gpu::SamplerDescriptorHeapHandle  sampler_heap{p_app.samplerHeap};
-
-		rnd::material_mngr_destroy(layer->materialMngr);
-		rnd::mesh_mngr_destroy(layer->meshMngr);
 
 		gpu::shader_destroy(gpu_ctx, layer->pixelShader);
 		gpu::shader_destroy(gpu_ctx, layer->meshShader);
@@ -491,9 +364,7 @@ TST_OS_WINMAIN()
 
 	#endif
 
-	std::cin.get();
-
-	os::output_console_destroy(output_console);
+	//os::output_console_destroy(output_console);
 
 	allocator_destroy(allocator);
 

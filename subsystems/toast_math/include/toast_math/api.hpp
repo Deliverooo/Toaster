@@ -4,16 +4,38 @@
 
 #include <immintrin.h>
 
-#include <DirectXMath.h>
-using namespace DirectX;
-
 namespace toaster::math
 {
+	// Macro to automatically define the operators for the storage type (non-SIMD) vector types. 
+	#define TST_MATH_DECLARE_VECTOR_OPERATORS(__vec_type)\
+	\
+	constexpr auto operator[](uint32 p_index) -> Type & { return data[p_index]; }\
+	constexpr auto operator[](uint32 p_index) const -> const Type & { return data[p_index]; }\
+	\
+	constexpr auto operator+(const __vec_type &p_other) const -> __vec_type { __vec_type out; for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { out[i] = data[i] + p_other.data[i]; } return out; }\
+	constexpr auto operator+=(const __vec_type &p_other) -> __vec_type & { for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { data[i] += p_other.data[i]; } return *this; } \
+	\
+	constexpr auto operator-(const __vec_type &p_other) const -> __vec_type { __vec_type out; for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { out[i] = data[i] - p_other.data[i]; } return out; }\
+	constexpr auto operator-=(const __vec_type &p_other) -> __vec_type & { for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { data[i] -= p_other.data[i]; } return *this; } \
+	\
+	constexpr auto operator*(const __vec_type &p_other) const -> __vec_type { __vec_type out; for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { out[i] = data[i] * p_other.data[i]; } return out; }\
+	constexpr auto operator*=(const __vec_type &p_other) -> __vec_type & { for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { data[i] *= p_other.data[i]; } return *this; } \
+	\
+	constexpr auto operator/(const __vec_type &p_other) const -> __vec_type { __vec_type out; for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { out[i] = data[i] / p_other.data[i]; } return out; }\
+	constexpr auto operator/=(const __vec_type &p_other) -> __vec_type & { for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { data[i] /= p_other.data[i]; } return *this; }\
+	\
+	constexpr auto operator*(__vec_type::DataType p_scalar) const -> __vec_type { __vec_type out; for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { out[i] = data[i] * p_scalar; } return out; }\
+	constexpr auto operator*=(__vec_type::DataType p_scalar) -> __vec_type & { for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { data[i] *= p_scalar; } return *this; } \
+	\
+	constexpr auto operator/(__vec_type::DataType p_scalar) const -> __vec_type { __vec_type out; for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { out[i] = data[i] / p_scalar; } return out; }\
+	constexpr auto operator/=(__vec_type::DataType p_scalar) -> __vec_type & { for (uint32 i{0u}; i < __vec_type::c_dim; ++i) { data[i] /= p_scalar; } return *this; }
+
 	template<typename Type> requires std::is_arithmetic_v<Type>
 	struct Vec2
 	{
 		static constexpr uint32 c_dim{2u};
 
+		using DataType      = Type;
 		using DataArrayType = Array<Type, c_dim>;
 
 		constexpr Vec2() = default;
@@ -30,8 +52,7 @@ namespace toaster::math
 		{
 		}
 
-		constexpr auto operator[](uint32 p_index) -> Type & { return data[p_index]; }
-		constexpr auto operator[](uint32 p_index) const -> const Type & { return data[p_index]; }
+		TST_MATH_DECLARE_VECTOR_OPERATORS(Vec2)
 
 		union
 		{
@@ -50,6 +71,7 @@ namespace toaster::math
 	{
 		static constexpr uint32 c_dim{3u};
 
+		using DataType      = Type;
 		using DataArrayType = Array<Type, c_dim>;
 
 		constexpr Vec3() = default;
@@ -66,8 +88,7 @@ namespace toaster::math
 		{
 		}
 
-		constexpr auto operator[](uint32 p_index) -> Type & { return data[p_index]; }
-		constexpr auto operator[](uint32 p_index) const -> const Type & { return data[p_index]; }
+		TST_MATH_DECLARE_VECTOR_OPERATORS(Vec3)
 
 		union
 		{
@@ -87,6 +108,7 @@ namespace toaster::math
 	{
 		static constexpr uint32 c_dim{4u};
 
+		using DataType      = Type;
 		using DataArrayType = Array<Type, c_dim>;
 
 		constexpr Vec4() = default;
@@ -103,9 +125,8 @@ namespace toaster::math
 		{
 		}
 
-		constexpr auto operator[](uint32 p_index) -> Type & { return data[p_index]; }
-		constexpr auto operator[](uint32 p_index) const -> const Type & { return data[p_index]; }
-
+		TST_MATH_DECLARE_VECTOR_OPERATORS(Vec4)
+		
 		union
 		{
 			struct
@@ -166,7 +187,7 @@ namespace toaster::math
 
 	using M128 = __m128;
 
-	constexpr M128 c_vectorZero{.m128_f32 = {0.0f, 0.0f, 0.0f, 0.0f}};
+	constexpr M128 c_vectorZero{0.0f, 0.0f, 0.0f, 0.0f};
 
 	// _mm_shuffle_ps creates a new vector by combining the two vectors,
 	// placing two indices from 'a' into the first half and two indices from 'b' into the latter half.

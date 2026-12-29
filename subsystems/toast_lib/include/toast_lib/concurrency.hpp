@@ -1,6 +1,7 @@
 #pragma once
 
 #include <threads.h>
+#include <atomic>
 
 #include "system_types.h"
 #include "util_defines.hpp"

@@ -1,3 +1,4 @@
+#include "toast_lib/map.hpp"
 #include "toast_gpu/frame.hpp"
 #include "toast_gpu/api.hpp"
 
@@ -35,7 +36,7 @@ namespace toaster::gpu
 		Vector<uint32> heapSlots;
 		uint64         graphicsTimelineValue{0ull};
 
-		HandleVariant descriptorHeap{0ull}; // gpu::ResourceDescriptorHeapHandle or gpu::SamplerDescriptorHeapHandle
+		HandleVariant descriptorHeap{nullptr}; // gpu::ResourceDescriptorHeapHandle or gpu::SamplerDescriptorHeapHandle
 
 		EDeferredDeletionType type;
 	};

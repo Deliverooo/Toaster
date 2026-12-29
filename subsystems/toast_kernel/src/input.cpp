@@ -8,11 +8,6 @@ namespace toaster::knl
 	{
 		p_out_input_ctx.windowCtx = p_window_ctx;
 
-		// Set the default values for the mouse and scroll
-		XMStoreFloat2(&p_out_input_ctx.mousePos, XMVectorReplicate(0.0f));
-		XMStoreFloat2(&p_out_input_ctx.mouseDelta, XMVectorReplicate(0.0f));
-		XMStoreFloat2(&p_out_input_ctx.scroll, XMVectorReplicate(0.0f));
-
 		p_out_input_ctx.currentCursorMode = ECursorMode::eNormal;
 		p_out_input_ctx.firstMouse        = true;
 	}
@@ -21,10 +16,6 @@ namespace toaster::knl
 	{
 		input_clear_states(p_input_ctx);
 		p_input_ctx.windowCtx = nullptr;
-
-		XMStoreFloat2(&p_input_ctx.mousePos, XMVectorReplicate(0.0f));
-		XMStoreFloat2(&p_input_ctx.mouseDelta, XMVectorReplicate(0.0f));
-		XMStoreFloat2(&p_input_ctx.scroll, XMVectorReplicate(0.0f));
 
 		p_input_ctx.currentCursorMode = ECursorMode::eNormal;
 		p_input_ctx.firstMouse        = false;
@@ -79,8 +70,8 @@ namespace toaster::knl
 		p_input_ctx.previousMouseStates = p_input_ctx.currentMouseStates;
 
 		// Reset the mouse and scroll delta to 0
-		XMStoreFloat2(&p_input_ctx.mouseDelta, XMVectorReplicate(0.0f));
-		XMStoreFloat2(&p_input_ctx.scroll, XMVectorReplicate(0.0f));
+		p_input_ctx.mouseDelta = {0.0f, 0.0f};
+		p_input_ctx.scroll = {0.0f, 0.0f};
 	}
 
 	auto input_clear_states(InputContext &p_input_ctx) -> void
@@ -92,24 +83,24 @@ namespace toaster::knl
 		p_input_ctx.previousMouseStates.reset();
 	}
 
-	auto TST_MATH_CALLCONV input_get_mouse_pos(const InputContext &p_input_ctx) -> math::Vector
+	auto input_get_mouse_pos(const InputContext &p_input_ctx) -> math::Float2
 	{
-		return XMLoadFloat2(&p_input_ctx.mousePos);
+		return p_input_ctx.mousePos;
 	}
 
-	auto TST_MATH_CALLCONV input_get_mouse_delta_pos(const InputContext &p_input_ctx) -> math::Vector
+	auto input_get_mouse_delta_pos(const InputContext &p_input_ctx) -> math::Float2
 	{
-		return XMLoadFloat2(&p_input_ctx.mouseDelta);
+		return p_input_ctx.mouseDelta;
 	}
 
-	auto TST_MATH_CALLCONV input_get_mouse_scroll(const InputContext &p_input_ctx) -> math::Vector
+	auto input_get_mouse_scroll(const InputContext &p_input_ctx) -> math::Float2
 	{
-		return XMLoadFloat2(&p_input_ctx.scroll);
+		return p_input_ctx.scroll;
 	}
 
-	auto TST_MATH_CALLCONV input_set_mouse_pos(InputContext &p_input_ctx, math::Vector p_mouse_pos) -> void
+	auto input_set_mouse_pos(InputContext &p_input_ctx, math::Float2 p_mouse_pos) -> void
 	{
-		XMStoreFloat2(&p_input_ctx.mousePos, p_mouse_pos);
+		p_input_ctx.mousePos = p_mouse_pos;
 		glfwSetCursorPos(static_cast<GLFWwindow *>(p_input_ctx.windowCtx), static_cast<float64>(p_input_ctx.mousePos.x), static_cast<float64>(p_input_ctx.mousePos.y));
 	}
 }

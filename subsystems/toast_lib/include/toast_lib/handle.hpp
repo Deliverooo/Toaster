@@ -1,6 +1,7 @@
 #pragma once
 
 #include <compare>
+#include <functional>
 #include "system_types.h"
 
 namespace toaster
@@ -51,7 +52,7 @@ namespace toaster
 		{
 		}
 
-		explicit constexpr Handle(uint64 p_handle) : handle(p_handle)
+		constexpr Handle(uint64 p_handle) : handle(p_handle)
 		{
 		}
 
@@ -81,11 +82,14 @@ namespace toaster
 struct __atribute __tag;\
 using __tag##Handle = ::toaster::Handle<__tag>
 
-template<typename Tag>
-struct std::hash<toaster::Handle<Tag> >
+namespace std
 {
-	auto operator()(const toaster::Handle<Tag> &p_handle) const noexcept -> std::size_t
+	template<typename Tag>
+	struct hash<toaster::Handle<Tag> >
 	{
-		return hash<uint64>{}(p_handle.handle);
-	}
-};
+		inline auto operator()(const toaster::Handle<Tag> &p_handle) const noexcept -> size_t
+		{
+			return std::hash<uint64>{}(p_handle.handle);
+		}
+	};
+}
